@@ -9,7 +9,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 PORT = int(os.environ.get('MYFLAT101_PORT', 47821))
 # The app is opened as a file (origin "null") or from a local development server. Websites are refused.
-ORIGINS = {'null', 'http://localhost:5188', 'http://127.0.0.1:5188'}
+ORIGINS = {'null', 'http://localhost:5188', 'http://127.0.0.1:5188', '@@SITE@@'}
 # step, words for the person, usual seconds on an M5 Pro
 RENDER_STEPS = [('open', 'Setting up your room', 14), ('meter', 'Measuring the light', 8), ('render', 'Taking the picture', 100)]
 BLENDER = next((b for b in [Path(os.environ.get('MYFLAT101_BLENDER', HERE / 'Blender.app')), Path('/Applications/Blender.app')] if (b / 'Contents/MacOS/Blender').exists()), None)

@@ -19,7 +19,7 @@ function said(L: Level, f: Face): Said[] {
   const k = find(/^KITCHEN$/)[0]; if (k) add('kitchen', k)
   const both = find(/^LIVING\/DINING$/)[0], l = find(/^LIVING$/)[0], d = find(/^DINING$/)[0]; if (both || (l && d)) add('livdin', both ?? l); else if (l) add('living', l); else if (d) add('dining', d)
   const wc = find(/^(WC|W\.C\.|TOILET)$/)[0], b = find(/^(BATH|BATHROOM|BATH\/WC|SHOWER)$/)[0]; if (wc || b) { const n = (wc ?? b)!.n; add('bath', (b ?? wc)!, n ? 'Bath ' + n : undefined) }
-  const one = (r: RegExp, use: string) => { const w = find(r)[0]; if (w) add(use, w) }; one(/^(YARD|UTILITY|LAUNDRY)$/, 'yard'); one(/^(SHELTER|HOUSEHOLD)$/, 'shelter'); one(/^STORE$/, 'store'); one(/^STUDY$/, 'study'); one(/^BALCONY$/, 'balcony')
+  const one = (r: RegExp, use: string) => { const w = find(r)[0]; if (w) add(use, w) }; one(/^(YARD|SERVICE|UTILITY|LAUNDRY)$/, 'yard'); one(/^(SHELTER|HOUSEHOLD)$/, 'shelter'); one(/^STORE$/, 'store'); one(/^STUDY$/, 'study'); one(/^BALCONY$/, 'balcony')
   return out
 }
 /** Can this room still be given a name by the plan? Baths found by their toilets only have a working name. */

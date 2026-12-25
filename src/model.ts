@@ -3,7 +3,7 @@ import type { Make } from './make'
 export type Pt = { x: number; y: number }
 export type Wall = { id: string; a: Pt; b: Pt; t: number; fixed?: boolean; /** Not a wall at all: a line that divides one space into two areas. Holds the id of the main line. */ open?: string; /** Put in by the person, not read from the floor plan. */ added?: boolean }
 export type OpeningKind = 'door' | 'window' | 'sliding' | 'gap' | 'half'
-export type Opening = { id: string; wall: string; kind: OpeningKind; at: number; w: number; h: number; sill: number; flip?: boolean; hinge?: boolean; /** A door closed for good, so things may stand in front of it. */ shut?: boolean; /** A door that is only pulled to, and still used. */ closed?: boolean; panels?: number; /** Height of a row of small panes along the top of a window. */ vent?: number; /** Angled glass blades instead of a pane. */ louvre?: boolean; /** A door in its own colour. */ color?: string }
+export type Opening = { id: string; wall: string; kind: OpeningKind; at: number; w: number; h: number; sill: number; flip?: boolean; hinge?: boolean; /** A door closed for good, so things may stand in front of it. */ shut?: boolean; /** A door that is only pulled to, and still used. */ closed?: boolean; panels?: number; /** Height of a row of small panes along the top of a window. */ vent?: number; /** Angled glass blades instead of a pane. */ louvre?: boolean; /** A door in its own colour. */ color?: string; /** Glass from the top of a half wall up to the ceiling. */ glass?: boolean }
 export type RoomType = 'living' | 'bedroom' | 'kitchen' | 'bath' | 'study' | 'dining' | 'utility' | 'balcony' | 'other'
 export type FloorKind = 'wood' | 'herringbone' | 'tile' | 'marble' | 'terrazzo' | 'concrete' | 'slab' | 'vinyl' | 'polished' | `own_${string}`
 export type Palette = {
@@ -11,7 +11,7 @@ export type Palette = {
   wall: string; floor: string; floorKind: FloorKind; wet: string; wetKind: FloorKind
   wood: string; fabric: string; accent: string; stone: string; metal: string; door: string; /** Skirting along the floor, when it is not white. */ skirt?: string; /** The furniture theme last chosen, used again when a room is furnished. */ theme?: string
 }
-export type Room = { id: string; x: number; y: number; name: string; type: RoomType; style?: Palette; wall?: string; floor?: string; floorKind?: FloorKind; ceiling?: Ceiling }
+export type Room = { id: string; x: number; y: number; name: string; type: RoomType; style?: Palette; wall?: string; floor?: string; floorKind?: FloorKind; ceiling?: Ceiling; /** What a bedroom needs besides a bed and a wardrobe. */ want?: 'desk' | 'twin' }
 /** A lowered ceiling. `drop` is how far it hangs down in cm; `side` is the wall a strip runs along, counted round the room. */
 export type Ceiling = { kind: 'flat' | 'cove' | 'side' | 'box'; drop: number; wide?: number; side?: number }
 /** A floor picture someone brought in. `w` is how wide one picture is in real life, in cm. */
@@ -147,13 +147,15 @@ export function analyse(level: Pick<Level, 'walls' | 'rooms'>): Graph {
   for (const r of level.rooms) { const f = faces.find(f => !f.room && inside(r, f.poly)); if (f) f.room = r }
   return { edges, faces }
 }
+const buried = (g: Graph, f: Face) => { const p = clearSides(g, f).poly, e = extent(p); return signedArea(p) * signedArea(f.poly) <= 0 || Math.min(e.x1 - e.x0, e.y1 - e.y0) < 5 }
 /** Keeps room names attached to rooms after walls change. Mutates (used inside immer). */
 export function syncRooms(level: Level) {
   const g = analyse(level), keep: Room[] = []
   let n = level.rooms.length
   for (const f of g.faces) {
     if (f.room) { const r = level.rooms.find(r => r.id === f.room!.id)!; r.x = f.label.x; r.y = f.label.y; keep.push(r) }
-    else keep.push({ id: uid(), x: f.label.x, y: f.label.y, name: 'Room ' + ++n, type: 'other' })
+    // A gap that lies wholly inside the thickness of its walls is no room.
+    else if (!buried(g, f)) keep.push({ id: uid(), x: f.label.x, y: f.label.y, name: 'Room ' + ++n, type: 'other' })
   }
   level.rooms = keep
   level.openings = level.openings.filter(o => level.walls.some(w => w.id === o.wall))

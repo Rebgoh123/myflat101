@@ -43,20 +43,22 @@ export function unpackDoc(d: Doc & { pieces?: Packed[] }): Doc {
 }
 
 // ---------- the helper on this computer
-const BASE = 'http://127.0.0.1:47821', KNOWN = 'myflat101-3d-seen'
-/** On a website the photo tool cannot be reached, and asking for it would only make the browser show a warning. */
+const SITE = 'https://rebgoh123.github.io', BASE = 'http://127.0.0.1:47821', KNOWN = 'myflat101-3d-seen'
+/** On a website the browser asks before a page may reach the photo tool, so that only happens after someone presses Connect. */
 export const HOSTED = location.protocol === 'https:'
-export const ask = (path: string, o: RequestInit = {}) => fetch(BASE + path, { ...o, headers: { 'X-Myflat101': '1', ...(o.body ? { 'Content-Type': typeof o.body === 'string' ? 'application/json' : 'application/octet-stream' } : {}) }, signal: AbortSignal.timeout(path === '/status' ? 2500 : path === '/render' ? 120000 : 30000) })
+let linked = false
+export const ask = (path: string, o: RequestInit = {}, wait = 2500) => fetch(BASE + path, { ...o, headers: { 'X-Myflat101': '1', ...(o.body ? { 'Content-Type': typeof o.body === 'string' ? 'application/json' : 'application/octet-stream' } : {}) }, signal: AbortSignal.timeout(path === '/status' ? wait : path === '/render' ? 120000 : 30000) })
 const keep = (k: string, v: string) => { try { localStorage.setItem(k, v) } catch { /* private window */ } }
 const had = (k: string) => { try { return localStorage.getItem(k) } catch { return null } }
-export const setupFile = () => new Blob([setup.replace('@@HELPER@@', () => helper.trimEnd()).replace('@@RENDER@@', () => render.trimEnd())], { type: 'text/plain' })
+export const setupFile = () => new Blob([setup.replace('@@HELPER@@', () => helper.trimEnd()).replace('@@RENDER@@', () => render.trimEnd()).replace('@@SITE@@', () => HOSTED ? location.origin : SITE)], { type: 'text/plain' })
 export const installed = () => !!had(KNOWN) || !!document.getElementById('has-3d')
 
 type Maker = { open: boolean; link: 'checking' | 'off' | 'on'; /** Blender is there, for 4K pictures, tours and cutaways. */ pro: boolean; made?: Piece; error?: string; set(p: Partial<Maker>): void }
 export const useMaker = create<Maker>(set => ({ open: false, link: 'checking', pro: false, set: p => set(p) }))
 const M = useMaker.getState, put = (p: Partial<Maker>) => useMaker.setState(p)
-export async function check() {
-  if (HOSTED) { put({ link: 'off', pro: false }); return false }
-  try { const r = await (await ask('/status')).json(), on = r.app === 'myflat101-3d' && !!r.blender; if (on) keep(KNOWN, '1'); put({ link: on ? 'on' : 'off', pro: on }); return on } catch { put({ link: 'off', pro: false }); return false }
+/** Looks for the photo tool. `first` is a person pressing Connect, who may need time to answer the browser's question. */
+export async function check(first = false) {
+  if (HOSTED && !first && !linked && !had(KNOWN)) { put({ link: 'off', pro: false }); return false }
+  try { const r = await (await ask('/status', {}, first ? 60000 : 2500)).json(), on = r.app === 'myflat101-3d' && !!r.blender; if (on) { linked = true; keep(KNOWN, '1') } put({ link: on ? 'on' : 'off', pro: on }); return on } catch { put({ link: 'off', pro: false }); return false }
 }
 export function change(p: Piece, c: Partial<Piece>) { const q = { ...p, ...c }; register(q); savePiece(q).catch(() => {}); if (M().made?.id === p.id) put({ made: q }); return q }

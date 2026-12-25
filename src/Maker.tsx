@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react'
 import * as I from 'lucide-react'
-import { Modal, engineRef } from './App'
+import { Look360, Modal, engineRef } from './App'
+import { assetUrl } from './files'
+import living from './assets/tex/tour_living.webp?url'
 import { useStore } from './store'
-import { change, check, FINISHES, installed, kindOf, removePiece, setupFile, useMaker, type Piece } from './pieces'
+import { change, check, FINISHES, HOSTED, installed, kindOf, removePiece, setupFile, useMaker, type Piece } from './pieces'
 
 const LINE = 'bash ~/Downloads/myflat101-3d-setup.sh'
+/** Chrome and Edge ask first and then allow it. */
+const chromium = /Chrome\//.test(navigator.userAgent)
 const mac = /Mac/.test(navigator.platform) && navigator.maxTouchPoints < 2
 
 /** A larger picture of a piece, drawn as it will look in a room. */
@@ -13,20 +17,29 @@ function Picture({ p }: { p: Piece }) {
   useEffect(() => { let off = false; (async () => { const [{ thumbnail, loadSky }, { loadModel }, { texturesReady }] = await Promise.all([import('./engine'), import('./furniture'), import('./materials')]); await loadModel(kindOf(p)); const sky = engineRef.current?.env ?? await loadSky(), it = { id: 't', x: 0, y: 0, rot: 0, elev: 0, kind: kindOf(p), w: p.w, d: p.d, h: p.h }; thumbnail(it, pal, sky, 660, 380, .74); await texturesReady(); if (!off) setSrc(thumbnail(it, pal, sky, 660, 380, .74)) })().catch(console.error); return () => { off = true } }, [p.id, p.finish, p.finish2, p.turn, p.w, p.d, p.h, p.color, pal])
   return <div className="mk-pic">{src ? <img src={src} alt={p.name + ' in 3D'} /> : <I.LoaderCircle className="spin" size={26} />}</div>
 }
+const CONTACT = 'https://github.com/Rebgoh123/myflat101/issues/new?title=Please%20make%20me%20a%20360%20tour'
+/** Step by step: install Blender, switch the photo tool on, connect it, make a tour. */
 export function Setup() {
-  const [copied, setCopied] = useState(false), known = installed(), save = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(setupFile()); a.download = 'myflat101-3d-setup.sh'; a.click() }
-  useEffect(() => { const t = setInterval(check, 3000); return () => clearInterval(t) }, [])
-  const start = <><h3>{known ? 'Switch it on' : 'Already installed? Switch it on'}</h3><ol className="mk-steps">
-    <li><div><b>Open the photo tool’s folder</b><small>In Finder, press ⇧⌘H to see your home folder. It is in there, unless you moved it.</small></div></li>
-    <li><div><b>Double-click the file that begins with Start</b><small>Keep the window that opens. This one changes by itself in a few seconds.</small></div></li></ol></>
-  const steps = <ol className="mk-steps">
-    <li><div><b>Get the setup file</b><small>It lands in your Downloads folder.</small></div><button className="primary" onClick={save}><I.Download size={16} />Download</button></li>
-    <li><div><b>Open Terminal</b><small>Press ⌘ and Space together, type Terminal, then press Return.</small></div></li>
-    <li><div><b>Paste this line and press Return</b><code>{LINE}</code></div><button onClick={() => navigator.clipboard.writeText(LINE).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000) }).catch(() => {})}>{copied ? <I.Check size={16} /> : <I.Copy size={16} />}{copied ? 'Copied' : 'Copy'}</button></li>
-    <li><div><b>Type y and press Return, then wait</b><small>It downloads Blender, about 0.4 GB. This window changes by itself when it is ready.</small></div></li></ol>
-  return <><div className="mk-off" role="status">{known ? <I.Power size={22} /> : <I.CircleSlash size={22} />}<div><b>{known ? 'Myflat101 3D is switched off' : 'Not set up on this computer yet'}</b><small>{known ? 'It is installed on this computer, and needs switching on each time you want to use it.' : '4K pictures, 360° tours and cutaways are made by Blender, a free program, on your own computer. The rest of Myflat101 works without it.'}</small></div></div>
-    {!mac ? <p className="note">It works on a Mac with an Apple chip (M1 or newer). Open Myflat101 on a Mac like that to use it.</p> : known ? <>{start}<details><summary>Can’t find the folder? Install it</summary>{steps}</details></> : <>{start}<h3>First time? Set it up once</h3>{steps}</>}
-    <small className="note">Needs a Mac with an Apple chip and 3 GB of free space. Your home stays on this computer.</small></>
+  const [copied, setCopied] = useState(false), [asking, setAsking] = useState(false), [failed, setFailed] = useState(false), known = installed(), save = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(setupFile()); a.download = 'myflat101-3d-setup.sh'; a.click() }
+  useEffect(() => { const t = setInterval(() => { check() }, 3000); return () => clearInterval(t) }, [])
+  const connect = async () => { setFailed(false); setAsking(true); const ok = await check(true); setAsking(false); setFailed(!ok) }
+  const intro = <><figure className="mk-demo"><Look360 url={assetUrl(living)} /><figcaption><I.Move3d size={16} />Drag to look around. This is what Blender makes from a home designed here.</figcaption></figure>
+    <div className="tipbox"><I.MessageCircle size={22} /><div><b>Want one made for you?</b><small>Contact me on GitHub and I can make it. It needs a free GitHub account, and anyone can read messages there, so leave out your address and floor plan.</small></div><a className="btn" href={CONTACT} target="_blank" rel="noreferrer">Contact me</a></div>
+    <div className="mk-off" role="status"><I.Rotate3d size={22} /><div><b>Or make it yourself. Optional: everything else works without this</b><small>Realistic 360° tours, 4K pictures and cutaways are made by Blender, a free program, on your own computer. Your home is not sent anywhere.</small></div></div></>
+  if (!mac) return <>{intro}<p className="note"><b>You need a Mac with an Apple chip (M1 or newer).</b> Open Myflat101 on a Mac like that to set it up. On this computer you can still take normal photos and walk inside.</p></>
+  if (HOSTED && !chromium) return <>{intro}<p className="note"><b>Please open this page in Chrome or Edge.</b> This browser may not let a website connect to a program on your computer.</p></>
+  return <>{intro}
+    <details open={!known}><summary>1. Install Blender, once</summary><ol className="mk-steps">
+      <li><div><b>Get the setup file</b><small>It lands in your Downloads folder.</small></div><button className="primary" onClick={save}><I.Download size={16} />Download</button></li>
+      <li><div><b>Open Terminal</b><small>Press ⌘ and Space together, type Terminal, then press Return.</small></div></li>
+      <li><div><b>Paste this line and press Return</b><code>{LINE}</code></div><button onClick={() => navigator.clipboard.writeText(LINE).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000) }).catch(() => {})}>{copied ? <I.Check size={16} /> : <I.Copy size={16} />}{copied ? 'Copied' : 'Copy'}</button></li>
+      <li><div><b>Type y and press Return, then wait</b><small>It downloads Blender, about 0.4 GB, and needs 3 GB of free space. If your Mac asks to install Apple’s developer tools, press Install, then paste the line again.</small></div></li></ol></details>
+    <details open><summary>2. Switch on the photo tool</summary><p className="note">{known ? 'It is installed, but switched off now. To switch it on:' : 'It is already on after installing. Next time:'}</p><ol className="mk-steps">
+      <li><div><b>Open the folder “Myflat101 3D”</b><small>In Finder, press ⇧⌘H to see your home folder. It is in there, unless you moved it.</small></div></li>
+      <li><div><b>Double-click the file that begins with Start</b><small>A window opens. Keep it open while you make pictures.</small></div></li></ol></details>
+    <details open><summary>3. Connect it to Myflat101</summary>{HOSTED ? <><ol className="mk-steps"><li><div><b>Press Connect</b><small>Your browser asks whether this site may reach apps on this device. Press Allow.</small></div><button className="primary" disabled={asking} onClick={connect}>{asking ? <I.LoaderCircle className="spin" size={16} /> : <I.Link size={16} />}{asking ? 'Looking' : 'Connect'}</button></li></ol>
+      {failed && <p className="alert" role="alert">No answer yet. Check that the tool’s window is open. If you pressed Block, click the icon left of the web address and allow it. If you installed it some time ago, do step 1 again to update it.</p>}</> : <p className="note" role="status"><I.LoaderCircle className="spin" size={14} /> Looking for it. This screen changes by itself when it is found.</p>}</details>
+    <details open><summary>4. Make your tour</summary><p className="note">Open your home, then choose <b>Take a photo</b>, <b>360° tour</b> and <b>Make tour</b>. Each stop can take several minutes. <b>Save to share</b> gives you one file that opens on any computer, without Blender.</p></details></>
 }
 function Made() {
   const { made, set, error } = useMaker(), p = made!, [sure, setSure] = useState(false), doc = useStore(s => s.doc), used = !!doc?.levels.some(l => l.items.some(i => i.kind === kindOf(p)))
@@ -40,5 +53,5 @@ function Made() {
 }
 export function Maker() {
   const { open, link, pro, made } = useMaker(), close = () => useMaker.setState({ open: false, made: undefined, error: undefined }); useEffect(() => { if (open) check() }, [open]); if (!open) return null
-  return <Modal title={made ? made.name : 'Set up better pictures'} close={close}><div className="maker">{made ? <Made /> : link === 'checking' ? <div className="mk-pic"><I.LoaderCircle className="spin" size={26} /></div> : pro ? <><div className="mk-off" role="status"><I.CircleCheck size={22} /><div><b>Ready</b><small>4K pictures, 360° tours and cutaways now work in Photo.</small></div></div><button className="primary big wide" onClick={close}>Done</button></> : <Setup />}</div></Modal>
+  return <Modal title={made ? made.name : pro ? 'Realistic pictures' : 'Set up realistic 360° tours'} close={close}><div className="maker">{made ? <Made /> : link === 'checking' ? <div className="mk-pic"><I.LoaderCircle className="spin" size={26} /></div> : pro ? <><div className="mk-off" role="status"><I.CircleCheck size={22} /><div><b>Connected</b><small>Open your home, then choose Take a photo, 360° tour and Make tour.</small></div></div><button className="primary big wide" onClick={close}>Done</button></> : <Setup />}</div></Modal>
 }
