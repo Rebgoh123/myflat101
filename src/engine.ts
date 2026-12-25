@@ -47,7 +47,7 @@ export class Engine {
     r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap; r.shadowMap.autoUpdate = false
     r.toneMapping = TONE; r.setPixelRatio(Math.min(devicePixelRatio, innerWidth < 800 ? 1.5 : 2))
     r.domElement.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;outline:none'; r.domElement.tabIndex = 0
-    el.appendChild(r.domElement)
+    el.appendChild(r.domElement); r.domElement.addEventListener('webglcontextrestored', () => setTimeout(() => { this.light(); this.shadow(); this.resize() }, 50))
     this.orbit = new OrbitControls(this.camera, r.domElement); Object.assign(this.orbit, { enableDamping: true, dampingFactor: .09, maxPolarAngle: 1.5, minDistance: 1, maxDistance: 60, zoomToCursor: true })
     this.orbit.addEventListener('change', () => this.wake())
     const s = this.sun; s.castShadow = true; s.shadow.mapSize.set(4096, 4096); s.shadow.bias = -.0002; s.shadow.normalBias = .025; s.shadow.radius = 3
@@ -71,11 +71,17 @@ export class Engine {
     })
     RectAreaLightUniformsLib.init(); for (let i = 0; i < 4; i++) { const l = new THREE.RectAreaLight('#fbfaf6', 0, 1, 1); l.visible = false; this.panes.push(l); s.parent!.add(l) }
     onTexture(() => { this.relit = true; this.wake() }); onModelLoaded(m => { for (const [id, e] of this.items) if (DEF[e.it.kind].model === m || SIM[e.it.kind] === m) { this.drop(e.g); this.items.delete(id) } if (this.doc) { this.syncItems(); if (this.only) this.show() } })
-    new ResizeObserver(() => this.resize()).observe(el); this.resize(); this.bind(); this.light(); this.loop(0)
+    this.sizes = new ResizeObserver(() => this.resize()); this.sizes.observe(el); this.resize(); this.bind(); this.light(); this.loop(0)
   }
+  sizes: ResizeObserver
+  /** The one 3D view. It rests while the plan is shown and is used again, since the browser keeps every new one in memory. */
+  static resting: Engine | null = null
+  static open(el: HTMLElement, hooks: Hooks) { const e = Engine.resting; Engine.resting = null; if (!e) return new Engine(el, hooks)
+    e.el = el; e.hooks = hooks; e.disposed = false; e.keys.clear(); e.framed = ''; e.roomy = false; e.focusId = null; e.wantHover = false; e.orbit.enabled = true; e.cutHold = false; if (e.mode === 'walk') e.setMode('orbit')
+    el.appendChild(e.renderer.domElement); e.sizes.observe(el); e.resize(); e.shadow(); cancelAnimationFrame(e.raf); e.loop(0); return e }
   wake(n = 2) { this.dirty = Math.max(this.dirty, n) }
   shadow() { this.shade = this.relit = true; this.wake(3) }
-  dispose() { this.disposed = true; cancelAnimationFrame(this.raf); this.unbind(); this.orbit.dispose(); this.composer.dispose(); this.pile?.dispose(); this.renderer.dispose(); this.renderer.domElement.remove() }
+  rest() { this.disposed = true; cancelAnimationFrame(this.raf); this.sizes.disconnect(); this.renderer.domElement.remove(); Engine.resting = this }
   resize() {
     if (this.busy) return
     const w = this.el.clientWidth || 1, h = this.el.clientHeight || 1
@@ -652,7 +658,7 @@ export class Engine {
   async photo(width: number, samples: number, onProgress: (n: number, url?: string) => void, stop: () => boolean, lamps = true, aspect?: number, warm = .3) {
     const { WebGLPathTracer } = await import('three-gpu-pathtracer')
     if (this.mode === 'walk') this.step(0); if (aspect) { this.camera.aspect = aspect; this.camera.updateProjectionMatrix() } this.camera.updateMatrixWorld()
-    this.busy = true; const r = this.renderer, pr = r.getPixelRatio(), exp = r.toneMappingExposure, walk = this.mode === 'walk', scene = this.flatten(), pt = new WebGLPathTracer(r)
+    const r = this.renderer, pr = r.getPixelRatio(), exp = r.toneMappingExposure, walk = this.mode === 'walk', scene = this.flatten(), pt = new WebGLPathTracer(r); this.busy = true
     let dn: Denoiser | null = null; const lit = walk && this.portals(scene); if (walk && lamps) { for (const l of [...scene.children]) if ((l as THREE.PointLight).isPointLight) scene.remove(l); this.fittings(scene); glow.emissiveIntensity = 3.2 }
     // Rooms are lit by real bounces here, so expose for the window light instead of the flat fill.
     if (walk) { scene.environmentIntensity = lit ? 0 : scene.environmentIntensity * 2.2; r.toneMappingExposure = exp * lerp(2.6, 1.4, this.night()); scene.backgroundIntensity *= lerp(3.6, 1, this.night()); slats.forEach(m => { m.emissiveIntensity = lit ? .55 * (1 - this.night()) : 0 }) }
