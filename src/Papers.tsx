@@ -10,6 +10,7 @@ import { paintOf } from './paints'
 import { useStore } from './store'
 import { WallFront } from './WallDesign'
 import { plan, sane } from './make'
+import { Fronts } from './Doors'
 
 const FLOOR: Record<string, string> = { wood: 'Timber', herringbone: 'Herringbone timber', tile: 'Tiles, 60 × 60 cm', marble: 'Stone tile', terrazzo: 'Terrazzo, 20 × 20 cm', concrete: 'Cement', slab: 'Concrete-look tiles, 60 × 120 cm', vinyl: 'Vinyl planks, 18 × 122 cm', polished: 'Marble, 60 × 120 cm' }
 const mm = (cm: number) => String(Math.round(cm * 10))
@@ -31,7 +32,7 @@ export function Elevation({ L, g, f, r, base, scale }: { L: Level; g: Graph; f: 
   const xs = near([0, W, ...holes.flatMap(h => [h.x0, h.x1]), ...parts.filter(p => p.look).flatMap(p => [p.x0 * W, p.x1 * W])]), ys = near([0, H, ...parts.flatMap(p => [p.y0 * H, p.y1 * H]), ...holes.flatMap(h => [h.y0, Math.min(H, h.y1)])])
   return <svg className="elev" viewBox={`${-l} ${-t} ${W + l + 8} ${H + t + b}`} style={{ width: (W + l + 8) * 10 / scale + 'mm', height: (H + t + b) * 10 / scale + 'mm' }}>
     <svg x={0} y={0} width={W} height={H} viewBox={`0 0 ${W} ${H}`}><WallFront run={r} H={H} parts={parts} base={base} /></svg>
-    {I0.map(({ it, x0, x1 }) => { const y = H - it.elev - it.h, h = Math.min(it.h, H - it.elev); return <g key={it.id} className="stand"><rect x={x0} y={Math.max(0, y)} width={x1 - x0} height={h} />{it.make && Math.abs(x1 - x0 - it.w) < 3 && plan(sane(it.make), it).boxes.map(b => <rect key={b.c + '-' + b.k} x={x0 + b.x0} y={y + it.h - b.y1} width={b.x1 - b.x0} height={b.y1 - b.y0} strokeDasharray={b.is === 'gap' ? '4 3' : undefined} />)}{(x1 - x0) > 48 && h > 24 && <text x={(x0 + x1) / 2} y={Math.max(0, y) + h / 2 + 3}>{nameOf(it)}</text>}</g> })}
+    {I0.map(({ it, x0, x1 }) => { const y = H - it.elev - it.h, h = Math.min(it.h, H - it.elev); return <g key={it.id} className="stand"><rect x={x0} y={Math.max(0, y)} width={x1 - x0} height={h} />{it.make && Math.abs(x1 - x0 - it.w) < 3 && plan(sane(it.make), it).boxes.map(b => <rect key={b.c + '-' + b.k} x={x0 + b.x0} y={y + it.h - b.y1} width={b.x1 - b.x0} height={b.y1 - b.y0} strokeDasharray={b.is === 'gap' ? '4 3' : undefined} />)}{it.kind === 'boxup' && it.front === 'doors' && Math.abs(x1 - x0 - it.w) < 3 && <g transform={`translate(${x0} ${y})`}><Fronts it={it} /></g>}{(x1 - x0) > 48 && h > 24 && <text x={(x0 + x1) / 2} y={Math.max(0, y) + h / 2 + 3}>{nameOf(it)}</text>}</g> })}
     <rect x={0} y={0} width={W} height={H} className="outline" /><Chain at={xs} y={H + 20} />{xs.length > 2 && <Chain at={[0, W]} y={H + 40} />}<Chain at={ys.map(y => H - y).sort((a, b) => a - b)} y={-14} v /></svg>
 }
 /** A small outline of the room with its walls numbered. */

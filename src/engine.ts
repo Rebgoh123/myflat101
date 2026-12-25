@@ -17,10 +17,10 @@ import { build, compact, onModelLoaded, rbox, SIM } from './furniture'
 import { assetUrl } from './files'
 import { panes } from './walls'
 import { Denoiser } from './denoise'
-import { gapAt } from './carpentry'
+import { bends, panelAt, gapAt } from './carpentry'
 import { floorMat, glass, glow, ownFloors, wash, onTexture, paint, plain, roleMat, slats } from './materials'
 
-export type Hit = { type: 'item' | 'room' | 'wall' | 'opening'; id: string; at?: number; wall?: string; side?: number } | null
+export type Hit = { type: 'item' | 'room' | 'wall' | 'opening'; id: string; at?: number; wall?: string; side?: number; /** Where on the front of a piece, in cm: across, up, and out from it. */ on?: [number, number, number] } | null
 /** A length of wall to light up: positions along it and heights, in cm. */
 export type Span = { wall: string; from: number; to: number; y0: number; y1: number; bad?: boolean; line?: boolean }
 type Hooks = { select(s: Hit): void; hover(s: Hit): void; /** Nowhere to walk to. */ lost(): void; dragStart(): void; drag(id: string, p: Pt): void; dragEnd(): void; walk(p: Pt & { yaw: number }): void }
@@ -225,7 +225,9 @@ export class Engine {
     for (const [id, e] of this.items) if (!live.has(id)) { this.drop(e.g); this.items.delete(id); ch = true }
     if (ch) { this.placeLamps(); this.shadow() } this.mark()
   }
-  select(id: string | null) { if (id !== this.sel) { this.sel = id; this.mark() } }
+  /** The part of the chosen piece that is being changed, in cm on its front. */
+  leaf: [number, number] | null = null
+  select(id: string | null, leaf: [number, number] | null = null) { if (id !== this.sel || leaf?.join() !== this.leaf?.join()) { this.sel = id; this.leaf = leaf; this.mark() } }
   spans: Span[] = []; setSpans(s: Span[]) { if (!s.length && !this.spans.length) return; this.spans = s; this.mark() }
   mark() {
     this.spot?.removeFromParent(); this.outline.traverse(o => { const m = o as THREE.Mesh; if (m.geometry) { m.geometry.dispose(); (m.material as THREE.Material).dispose() } }); this.outline.clear()
@@ -238,6 +240,10 @@ export class Engine {
     if (e && e.level === this.level && this.mode === 'orbit') {
       const { w, d, h } = e.it, b = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(w / 100 + .04, h / 100 + .04, d / 100 + .04)), new THREE.LineBasicMaterial({ color: '#41683c', depthTest: false, transparent: true, opacity: .9 }))
       b.position.copy(e.g.position); b.position.y += h / 200; b.rotation.copy(e.g.rotation); b.renderOrder = 9; this.outline.add(b)
+      // The door being changed gets a frame of its own.
+      const q = this.leaf && e.it.kind === 'boxup' && e.it.front === 'doors' && panelAt(e.it, ...this.leaf)
+      if (q) { const g = new THREE.Group(), k = .018, z = d / 200 + .012, X = [q.x0, q.x1].map(x => (x - w / 2) / 100), Y = [q.y0, q.y1].map(y => y / 100), bar = (x: number, y: number, a: number, c: number, zz = z) => { const o = new THREE.Mesh(new THREE.BoxGeometry(a, c, .004), new THREE.MeshBasicMaterial({ color: '#c2410c', depthTest: false })); o.position.set(x, y, zz); o.renderOrder = 10; g.add(o) }, deep = q.curve ? d / 200 - bends(e.it)[q.curve < 0 ? 0 : 1] / 100 : z, zs = [q.curve < 0 ? deep : z, q.curve > 0 ? deep : z]
+        X.forEach((x, i) => bar(x, (Y[0] + Y[1]) / 2, k, Y[1] - Y[0], zs[i])); if (!q.curve) for (const y of Y) bar((X[0] + X[1]) / 2, y, X[1] - X[0], k); g.position.copy(e.g.position); g.rotation.copy(e.g.rotation); this.outline.add(g) }
     } this.wake()
   }
   // ---------- light
@@ -501,7 +507,7 @@ export class Engine {
     this.aim(cx, cy); const vis = (o: THREE.Object3D | null): boolean => !o || (o.visible && vis(o.parent))
     for (const h of this.ray.intersectObjects([this.things, this.shell], true)) {
       if (!vis(h.object)) continue; let o: THREE.Object3D | null = h.object
-      while (o) { if (o.userData.item) return { type: 'item' as const, id: o.userData.item as string }; if (o.userData.room) return { type: 'room' as const, id: o.userData.room as string }
+      while (o) { if (o.userData.item) { const it = this.items.get(o.userData.item)?.it, p = o.worldToLocal(h.point.clone()); return { type: 'item' as const, id: o.userData.item as string, ...(it ? { on: [p.x * 100 + it.w / 2, p.y * 100, p.z * 100 - it.d / 2] as [number, number, number] } : {}) } } if (o.userData.room) return { type: 'room' as const, id: o.userData.room as string }
         const W = o.userData.wall; if (W) { if (W.level !== this.level) break; const at = W.mid + o.worldToLocal(h.point.clone()).x * 100, k = this.doc.levels[this.level].openings.find(k => k.wall === W.id && Math.abs(k.at - at) < k.w / 2); const lz = o.worldToLocal(h.point.clone()).z, side = Math.abs(lz) > .01 ? Math.sign(lz) : Math.sign(o.worldToLocal(this.camera.position.clone()).z) || 1; return k ? { type: 'opening' as const, id: k.id, at, wall: W.id, side } : { type: 'wall' as const, id: W.id, at, wall: W.id, side } } o = o.parent }
       return null
     } return null

@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import * as I from 'lucide-react'
 import { clamp, metres, uid, type Cut, type Graph, type Item, type Level } from './model'
-import { another, bends, cells, clash, cutsOf, hides, onRun, SHAPES, shapeUp, stick, stretch, wallOf } from './carpentry'
+import { another, bends, cells, clash, cutsOf, hides, onRun, panels, SHAPES, shapeUp, stick, stretch, wallOf } from './carpentry'
 import type { Run } from './faces'
 import { useStore } from './store'
 
@@ -47,7 +47,7 @@ export function BoxFront({ L, graph, it, on, pick }: { L: Level; graph: Graph; i
     <rect x={view[0]} y={0} width={W} height={H} fill="#e6e4df" />
     {run?.holes.map((h, i) => <g key={i} className="hole"><rect x={h.x0} y={H - h.y1} width={h.x1 - h.x0} height={h.y1 - h.y0} />{h.kind === 'door' && <circle cx={h.x1 - 9} cy={H - 100} r={3} />}</g>)}
     <g className="bxbody" style={{ cursor: run ? 'move' : 'default' }} onPointerDown={start({ t: 'move' })}>{shapes.map((c, i) => <rect key={i} x={x0 + c.x0} y={Y(c.y1)} width={c.x1 - c.x0} height={c.y1 - c.y0} fill={body} />)}
-      {it.front === 'doors' && shapes.filter(c => c.x1 - c.x0 > 60).flatMap((c, i) => { const n = Math.round((c.x1 - c.x0) / 50); return Array.from({ length: Math.max(0, n - 1) }, (_, k) => { const x = x0 + c.x0 + ((c.x1 - c.x0) * (k + 1)) / n; return <path key={i + '-' + k} d={`M${x} ${Y(c.y1)}V${Y(c.y0)}`} stroke="#0003" strokeWidth={u * .7} /> }) })}</g>
+      {it.front === 'doors' && panels(it).map((p, i) => <rect key={'p' + i} x={x0 + p.x0} y={Y(p.y1)} width={p.x1 - p.x0} height={p.y1 - p.y0} fill="none" style={{ stroke: '#0004', strokeWidth: u * .7 }} />)}</g>
     {bends(it).map((r, e) => r > 0 && shapes.filter(c => e ? c.x1 > it.w - .1 : c.x0 < .1).map((c, k) => Array.from({ length: 5 }, (_, n) => { const x = Math.min(r * (1 - Math.sqrt(n / 5)), c.x1 - c.x0); return <rect key={e + '-' + k + '-' + n} x={e ? x0 + it.w - x : x0} y={Y(c.y1)} width={x} height={c.y1 - c.y0} fill="#000" fillOpacity={.09} pointerEvents="none" /> })))}
     <rect x={x0} y={top} width={it.w} height={it.h} fill="none" stroke="#161616" strokeWidth={u * 1.2} strokeDasharray={cuts.some(c => c.through) ? `${u * 3} ${u * 3}` : undefined} pointerEvents="none" />
     {cuts.map((c, n) => <g key={c.id} className={'bxcut' + (c.id === on ? ' on' : '')} role="button" tabIndex={0} aria-label={`Opening ${n + 1}, ${Math.round(c.w)} by ${Math.round(c.h)} centimetres`} onPointerDown={start({ t: 'cut', id: c.id })} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(c.id) } }}>

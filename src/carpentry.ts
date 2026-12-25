@@ -1,4 +1,4 @@
-import { clamp, corners, dist, faceAt, overlap, uid, type Cut, type Graph, type Item, type Level, type Pt } from './model'
+import { clamp, corners, dist, faceAt, overlap, uid, type Cut, type Graph, type Item, type Leaf, type Level, type Pt } from './model'
 import { runs, type Run } from './faces'
 import { DEF } from './catalog'
 
@@ -23,6 +23,35 @@ export const clash = (cuts: Cut[], c: Cut) => cuts.some(k => k.id !== c.id && k.
 
 /** Rounded front corners, as a radius for each end. */
 export function bends(it: Pick<Item, 'w' | 'd' | 'curve' | 'bend'>): [number, number] { if (it.bend === 0) return [0, 0]; const r = clamp(it.bend ?? 18, 2, Math.min(it.d, it.w / 2)); return [it.curve === 'left' || it.curve === 'both' ? r : 0, it.curve === 'right' || it.curve === 'both' ? r : 0] }
+/** One part of a cabinet front, in cm from the bottom left. `part` is the block it belongs to, `curve` the rounded end it follows, `tiny` a filler too small to open. */
+export type Panel = { x0: number; x1: number; y0: number; y1: number; part: number; curve: -1 | 0 | 1; tiny: boolean; is: 'door' | 'drawer' | 'open' | 'fixed'; hinge: 'left' | 'right'; n: number; rail: boolean; /** Where the drawers of a tall part stop. A door closes the rest. */ deck: number }
+type Front = Pick<Item, 'w' | 'h' | 'd' | 'cuts' | 'curve' | 'bend' | 'top' | 'seams' | 'doors' | 'leaves'>
+/** Every part of a box-up with cabinet doors: what opens, and from which side. */
+export function panels(it: Front): Panel[] {
+  const W = it.w, H = it.h, [bl, br] = bends(it), top = H - (it.top ?? 0), seams = (Array.isArray(it.seams) ? it.seams : []).filter(Number.isFinite), out: Panel[] = []
+  const parts = cells(W, H, cutsOf(it).map(c => ({ x0: c.x, x1: c.x + c.w, y0: c.y, y1: c.y + c.h })))
+    .flatMap(e => { const X = [e.x0, ...[bl, W - br].filter(x => x > e.x0 + .1 && x < e.x1 - .1), e.x1]; return X.slice(1).map((x, i) => ({ ...e, x0: X[i], x1: x })) })
+    .flatMap(e => it.top && e.y0 < 5 && e.y0 < top - 15 && e.y1 > top + 10 ? [{ ...e, y1: top }, { ...e, y0: top }] : [e])
+    .flatMap(e => { const X = [e.x0, ...seams.filter(x => x > e.x0 + 2 && x < e.x1 - 2).sort((a, b) => a - b), e.x1]; return X.slice(1).map((x, i) => ({ ...e, x0: X[i], x1: x })) })
+  parts.forEach((e, part) => {
+    const w = e.x1 - e.x0, m = (e.x0 + e.x1) / 2, curve = m < bl ? -1 : m > W - br ? 1 : 0, tiny = w <= 16 || e.y1 - e.y0 <= 16 || !!curve && w < 12, n = curve ? 1 : Math.max(1, Math.round(seams.length ? 1 : it.doors ? it.doors * w / W : w / 50))
+    for (let i = 0; i < n; i++) out.push({ ...e, x0: e.x0 + w * i / n, x1: e.x0 + w * (i + 1) / n, part, curve, tiny, is: curve || tiny ? 'fixed' : 'door', hinge: curve > 0 || !curve && !(i % 2) ? 'left' : 'right', n: 3, rail: false, deck: e.y1 })
+  })
+  for (const l of Array.isArray(it.leaves) ? it.leaves : []) { const p = l && out.find(p => !p.tiny && holds(p, l.x * W, l.y * H)); if (!p) continue
+    if (l.is && !(p.curve && l.is === 'drawer')) p.is = l.is; if (l.hinge === 'left' || l.hinge === 'right') p.hinge = l.hinge; p.n = clamp(Math.round(l.n ?? 3) || 3, 1, 8); p.rail = !!l.rail; const h = p.y1 - p.y0; if (p.is === 'drawer' && h > 150) p.deck = p.y0 + Math.min(p.n * 24 + 8, h * .6) }
+  return out
+}
+const holds = (p: Panel, x: number, y: number) => x >= p.x0 && x <= p.x1 && y >= p.y0 && y <= p.y1
+/** The part at a point on the front, in cm. In front of the piece, it is the open door that reaches out there. */
+export function panelAt(it: Front & { ajar?: boolean }, x: number, y: number, out = 0): Panel | null {
+  const P = panels(it).filter(p => !p.tiny); if (it.ajar && out > 3) { const D = P.filter(p => p.is === 'door' && y >= p.y0 && y <= p.y1).map(p => ({ p, d: Math.abs(x - (p.hinge === 'left' ? p.x0 : p.x1)) + ((p.hinge === 'left' ? x < p.x0 : x > p.x1) ? 1 : 0) })).sort((a, b) => a.d - b.d)[0]; if (D && D.d < 12) return D.p }
+  return P.find(p => holds(p, clamp(x, .1, it.w - .1), clamp(y, .1, it.h - .1))) ?? null
+}
+/** Changes one part and keeps what was chosen for it before. */
+export function setLeaf(it: Item, p: Panel, to: Partial<Leaf>) {
+  const mine = (l: Leaf) => holds(p, l.x * it.w, l.y * it.h), had = (it.leaves ?? []).filter(mine).pop()
+  it.leaves = [...(it.leaves ?? []).filter(l => !mine(l)), { ...had, ...to, x: (p.x0 + p.x1) / 2 / it.w, y: (p.y0 + p.y1) / 2 / it.h }]
+}
 type Make = (W: number, H: number) => Omit<Cut, 'id'>[]
 const r5 = (n: number) => Math.round(n / 5) * 5, mid = (W: number, w: number) => (W - w) / 2
 /** Ready shapes, sized to the box-up they are used on. */

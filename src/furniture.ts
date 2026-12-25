@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { deinterleaveGeometry, mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { clamp, wardrobe, clipped, type Item, type Palette, type Pt } from './model'
 import { BOARD, SHUT, sane, stands, uprights, arcs } from './make'
-import { bends, cells, cutsOf } from './carpentry'
+import { panels, bends, cells, cutsOf } from './carpentry'
 import { DEF, type Role } from './catalog'
 import { assetUrl, carries } from './files'
 import { pieceUrl, whenChanged } from './pieces'
@@ -164,6 +164,11 @@ export function build(it: Item, pal: Palette, clip?: Pt[]): THREE.Group {
   }
   // box with y given as its underside
   const b = (m: THREE.Material, w: number, h: number, d: number, x = 0, y = 0, z = 0, r = .004, puff = 0, rx = 0) => add(rbox(w, h, d, r, puff), m, x, y + h / 2, z, rx)
+  /** Turns everything added since `from` about an upright line, as a door on its hinges. */
+  const swing = (from: number, hx: number, hz: number, a: number) => { const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), a), c = Math.cos(a), s = Math.sin(a); for (const o of G.children.slice(from)) { const x = o.position.x - hx, z = o.position.z - hz; o.position.x = hx + x * c + z * s; o.position.z = hz - x * s + z * c; o.quaternion.premultiply(q) } }
+  const AJAR = 1.48
+  /** The box of a drawer behind its front, pulled out by `out`. */
+  const tray = (m: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number) => { b(m, w, .01, d, x, y, z, .001); for (const s of [-1, 1]) b(m, .012, h, d, x + s * (w / 2 - .006), y, z, .001); b(m, w - .024, h, .012, x, y, z - d / 2 + .006, .001) }
   const legs = (m: THREE.Material, h: number, ix = .05, iz = .05, r = .014) => { for (const x of [-1, 1]) for (const z of [-1, 1]) add(cyl(r, r * .75, h, 16), m, x * (W / 2 - ix), h / 2, z * (D / 2 - iz)) }
   if (def.missing) { b(plain('#cfd1d6', .9), W, H, D, 0, 0, 0, .02); return G }
   if (def.own && !def.mine && !carries(def.model!)) return build({ ...it, kind: 'sofa3' }, pal, clip)
@@ -321,18 +326,19 @@ export function build(it: Item, pal: Palette, clip?: Pt[]): THREE.Group {
         }
         if (!(m.airy && (q.is === 'open' || q.is === 'rail'))) b(main, iw, h, .008, cx, low, -D / 2 + .005, .001)
         if (q.is === 'tv') { const k = Math.min(iw - .12, (h - .16) * 1.745), tw = [1.89, 1.66, 1.45, 1.23, 1.11, .96].find(v => v <= k) ?? Math.max(.2, k), th = tw / 1.745; b(dark, tw, th, .03, cx, low + t + (h - t - th) / 2, -D / 2 + .035, .005); add(new THREE.PlaneGeometry(tw - .012, th - .012), gloss('#08090b'), cx, low + t + (h - t) / 2, -D / 2 + .0506) }
-        const boards = q.is === 'open' ? q.n : q.is === 'glass' ? Math.max(0, Math.round((q.y1 - q.y0) / 35) - 1) : 0; for (let i = 1; i <= boards; i++) if (arc && inBend(cx - iw / 2, cx + iw / 2)) board(main, cx - iw / 2, cx + iw / 2, low + t + (h - t) * i / (boards + 1) - .008, .016, F + .008); else b(main, iw, .016, bd - .03, cx, low + t + (h - t) * i / (boards + 1) - .008, bz - .008, .001)
+        const boards = q.is === 'open' ? q.n : q.is === 'glass' || q.is === 'door' && it.ajar ? Math.max(0, Math.round((q.y1 - q.y0) / 35) - 1) : 0; for (let i = 1; i <= boards; i++) if (arc && inBend(cx - iw / 2, cx + iw / 2)) board(main, cx - iw / 2, cx + iw / 2, low + t + (h - t) * i / (boards + 1) - .008, .016, F + .008); else b(main, iw, .016, bd - .03, cx, low + t + (h - t) * i / (boards + 1) - .008, bz - .008, .001)
         if (q.is === 'rail') { const ry = low + h - Math.min(.09, h * .3); add(cyl(.0125, .0125, iw, 20), metal, cx, ry, bz, 0, 0, Math.PI / 2) }
         const bow = arc && inBend(fx - fw / 2, fx + fw / 2)
-        if ((q.is === 'door' || q.is === 'drawer') && !bow) b(inside, iw, Math.max(.01, h - t - .002), .006, cx, low + t, D / 2 - .025, .001)
+        if ((q.is === 'door' || q.is === 'drawer') && !bow && !it.ajar) b(inside, iw, Math.max(.01, h - t - .002), .006, cx, low + t, D / 2 - .025, .001)
         const pull = (x: number, py: number, up: boolean, s: number) => { const was = G.children.length; if (m.pull === 'bar') b(sec, up ? .01 : s, up ? s : .01, .012, x, up ? py - s / 2 : py - .005, D / 2 + .02, .003), [-1, 1].forEach(e => b(sec, .008, .008, .018, up ? x : x + e * s * .38, up ? py + e * s * .38 - .004 : py - .004, D / 2 + .008, .001)); if (m.pull === 'knob') add(new THREE.SphereGeometry(.013, 24, 16), sec, x, py, D / 2 + .018), add(cyl(.005, .007, .014, 16), sec, x, py, D / 2 + .005, Math.PI / 2); if (bow) { const e = .0005, a = Math.atan2(fz(x - e) - fz(x + e), 2 * e), c = Math.cos(a), n = Math.sin(a), z0 = fz(x); for (const o of G.children.slice(was)) { const dx = o.position.x - x, dz = o.position.z - D / 2; o.position.x = x + dx * c + dz * n; o.position.z = z0 - dx * n + dz * c; o.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), a)) } } }
-        if (q.is === 'drawer') for (let i = 0; i < q.n; i++) { const dh = h / q.n, dy = low + dh * i; if (bow) add(bent(W, D, al, ar, fx - fw / 2 + W / 2 + .0015, fx + fw / 2 + W / 2 - .0015, dy + .0015, dy + dh - .0015, .02), face); else b(face, fw - .003, dh - .003, .02, fx, dy + .0015, zf, .0015); pull(fx, dy + dh - Math.min(.05, dh / 2), false, Math.min(.22, fw * .4)) }
+        if (q.is === 'drawer') for (let i = 0; i < q.n; i++) { const dh = h / q.n, dy = low + dh * i, from = G.children.length; if (bow) add(bent(W, D, al, ar, fx - fw / 2 + W / 2 + .0015, fx + fw / 2 + W / 2 - .0015, dy + .0015, dy + dh - .0015, .02), face); else b(face, fw - .003, dh - .003, .02, fx, dy + .0015, zf, .0015); pull(fx, dy + dh - Math.min(.05, dh / 2), false, Math.min(.22, fw * .4)); if (it.ajar) { if (!bow) tray(main, iw - .02, Math.max(.03, dh * .6), D - .06, cx, dy + (i ? .012 : t + .004), -.02); const out = (D - .06) * (.7 - .5 * i / q.n); for (const o of G.children.slice(from)) o.position.z += out } }
         if (q.is === 'door' || q.is === 'glass') for (let i = 0; i < q.n; i++) {
-          const dw = fw / q.n, x = fx - fw / 2 + dw * (i + .5), side = q.n === 1 ? (ar && !al && inBend(fx, fx + fw / 2) ? -1 : 1) : i % 2 ? -1 : 1, fr = Math.min(.045, dw * .2, h * .2)
+          const dw = fw / q.n, x = fx - fw / 2 + dw * (i + .5), from = G.children.length, side = q.n === 1 ? (ar && !al && inBend(fx, fx + fw / 2) ? -1 : 1) * (q.flip ? -1 : 1) : i % 2 ? -1 : 1, fr = Math.min(.045, dw * .2, h * .2)
           if (arc && inBend(x - dw / 2, x + dw / 2)) add(bent(W, D, al, ar, x - dw / 2 + W / 2 + .0015, x + dw / 2 + W / 2 - .0015, low + .0015, low + h - .0015, q.is === 'door' ? .02 : .006), q.is === 'door' ? face : glass()), q.is === 'glass' && [low + .0015, low + h - .0415].forEach(e => add(bent(W, D, al, ar, x - dw / 2 + W / 2 + .0015, x + dw / 2 + W / 2 - .0015, e, e + .04, .02), face))
           else if (q.is === 'door') b(face, dw - .003, h - .003, .02, x, low + .0015, zf, .0015)
           else { for (const e of [-1, 1]) b(face, fr, h - .003, .02, x + e * (dw / 2 - fr / 2 - .0015), low + .0015, zf, .0015), b(face, dw - .003 - fr * 2, fr, .02, x, e < 0 ? low + .0015 : low + h - .0015 - fr, zf, .0015); add(new THREE.PlaneGeometry(dw - fr * 2, h - fr * 2), glass(), x, low + h / 2, zf) }
           pull(x + side * (dw / 2 - Math.min(.035, dw * .2)), h > 1.2 ? Math.min(low + h - .15, Math.max(low + .15, 1.02)) : low + h * (low > 1.1 ? .25 : .7), true, Math.min(.2, h * .35))
+          if (it.ajar) { const hx = x - side * dw / 2; swing(from, hx, arc ? fz(clamp(hx, -W / 2 + .001, W / 2 - .001)) : D / 2, -side * AJAR) }
         }
       }
       for (const r of runs) {
@@ -421,11 +427,11 @@ export function build(it: Item, pal: Palette, clip?: Pt[]): THREE.Group {
       const cuts = cutsOf(it).map(q => ({ q, x0: q.x / 100, x1: (q.x + q.w) / 100, y0: q.y / 100, y1: (q.y + q.h) / 100 })), at = (x0: number, x1: number) => (x0 + x1) / 2 - W / 2
       const [bl, br] = bends(it).map(v => v / 100), prism = (m: THREE.Material, x0: number, x1: number, y0: number, y1: number, q = 0, back = -F) => add(plank(W, D, bl, br, x0, x1, y0, y1, q, back, !!it.grain), m)
       // Fronts with separate parts change over where a curve starts.
-      const whole = f === 'panel' && (cuts.length || it.grain || bl || br), parts = whole ? cells(W, H, cuts) : cells(W, H, cuts).flatMap(e => { const X = [e.x0, ...[bl, W - br].filter(x => x > e.x0 + .001 && x < e.x1 - .001), e.x1]; return X.slice(1).map((x, i) => ({ ...e, x0: X[i], x1: x })) }).flatMap(e => { const y = H - (it.top ?? 0) / 100; return f === 'doors' && it.top && e.y0 < .05 && e.y0 < y - .15 && e.y1 > y + .1 ? [{ ...e, y1: y }, { ...e, y0: y }] : [e] }).flatMap(e => { const X = f === 'doors' && it.seams?.length ? [e.x0, ...it.seams.map(x => x / 100).filter(x => x > e.x0 + .02 && x < e.x1 - .02).sort((a, b) => a - b), e.x1] : [e.x0, e.x1]; return X.slice(1).map((x, i) => ({ ...e, x0: X[i], x1: x })) })
+      const whole = f === 'panel' && (cuts.length || it.grain || bl || br), parts = f === 'doors' ? [] : whole ? cells(W, H, cuts) : cells(W, H, cuts).flatMap(e => { const X = [e.x0, ...[bl, W - br].filter(x => x > e.x0 + .001 && x < e.x1 - .001), e.x1]; return X.slice(1).map((x, i) => ({ ...e, x0: X[i], x1: x })) })
       for (const e of parts) {
         const w = e.x1 - e.x0, h = e.y1 - e.y0, x = at(e.x0, e.x1), y = e.y0
         const bent = x < -W / 2 + bl || x > W / 2 - br
-        if (whole || bent && f === 'doors') { prism(m, e.x0, e.x1, e.y0, e.y1); continue }
+        if (whole) { prism(m, e.x0, e.x1, e.y0, e.y1); continue }
         if (bent && open) { b(m, w, h, .012, x, y, -F + .006, .001); const k = Math.max(1, Math.round(h / .38)); for (let i = 0; i <= k; i++) { const v = y + ((h - .022) * i) / k; prism(m, e.x0, e.x1, v, v + .022, .002) } continue }
         if (bent) { prism(dk, e.x0, e.x1, e.y0 + .004, e.y1 - .004, t); prism(m, e.x0, e.x1, e.y0, e.y0 + .004, .002); prism(m, e.x0, e.x1, e.y1 - .004, e.y1, .002); const s = x < 0 ? -1 : 1, R = s < 0 ? bl : br, n = Math.max(2, Math.round((R * Math.PI) / 2 / .045)); for (let i = 0; i < n; i++) { const a = ((i + .5) / n) * Math.PI / 2, g = rbox((R * Math.PI) / 2 / n * .62, h, t, .003); add(g, m, s * (W / 2 - R + Math.sin(a) * (R - t / 2)), y + h / 2, F - R + Math.cos(a) * (R - t / 2), 0, s * a) } continue }
         if (open) {
@@ -435,10 +441,39 @@ export function build(it: Item, pal: Palette, clip?: Pt[]): THREE.Group {
         b(m, w, h, D - t, x, y, -t / 2, .001)
         b(dk, Math.max(.002, w - .004), Math.max(.002, h - .004), .004, x, y + .002, F - t + .002, .001)
         if (f === 'slats') { const n = Math.max(1, Math.round(w / .045)), s = w / n; for (let i = 0; i < n; i++) b(m, s * .62, h, t, x - w / 2 + s * (i + .5), y, F - t / 2, .003); continue }
-        const doors = f === 'doors' && w > .16 && h > .16, foot = doors && y < .01 && h > .5 ? it.plain ? .03 : .08 : .002, n = Math.max(1, Math.round(f === 'doors' ? it.seams?.length ? 1 : it.doors ? (it.doors * w) / W : w / .5 : w / 1.2)), s = w / n
-        for (let i = 0; i < n; i++) { const X = x - w / 2 + s * (i + .5); b(m, Math.max(.003, s - .004), h - foot - .002, t - .004, X, y + foot, F - (t - .004) / 2, .0015)
-          if (doors && it.plain && foot > .02) b(m, s, .028, t - .004, X, 0, F - t / 2 - .003, .001)
-          if (doors && !it.plain) { const k = n === 1 ? 1 : i % 2 ? -1 : 1, l = Math.min(.32, h * .3); b(metal, .012, l, .022, X + k * (s / 2 - .045), y > 1.2 ? y + .05 : y + foot + clamp(.95 - y - foot, .04, Math.max(.04, h - foot - l - .05)), F + .011, .003) } }
+        const n = Math.max(1, Math.round(w / 1.2)), s = w / n; for (let i = 0; i < n; i++) b(m, Math.max(.003, s - .004), h - .004, t - .004, x - w / 2 + s * (i + .5), y + .002, F - (t - .004) / 2, .0015)
+      }
+      if (f === 'doors') {
+        const P = panels(it), hm = it.color2 ? roleMat('metal', it.color2) : metal, V0 = P.map(p => ({ p, w: (p.x1 - p.x0) / 100, h: (p.y1 - p.y0) / 100, x: at(p.x0 / 100, p.x1 / 100), y: p.y0 / 100, X0: p.x0 / 100 - W / 2, X1: p.x1 / 100 - W / 2, hollow: p.is === 'open' || !!it.ajar && (p.is === 'door' || p.is === 'drawer') })), th = t - .004
+        const V = V0.flatMap(v => v.p.is === 'drawer' && v.p.deck < v.p.y1 - 1 ? [{ ...v, h: (v.p.deck - v.p.y0) / 100 }, { ...v, p: { ...v.p, is: 'door' as const }, y: v.p.deck / 100, h: (v.p.y1 - v.p.deck) / 100 }] : [v])
+        const base = (v: typeof V[number]) => !v.p.tiny && !v.p.curve && v.y < .01 && v.h > .5 ? it.plain ? .03 : .08 : .002
+        /** Turns a handle to face the way a rounded front does at x. */
+        const turn = (from: number, x: number) => { const e = .0005, a = Math.atan2(front(W, D, bl, br, x - e) - front(W, D, bl, br, x + e), 2 * e), c = Math.cos(a), n = Math.sin(a), z0 = front(W, D, bl, br, x); for (const o of G.children.slice(from)) { const dx = o.position.x - x, dz = o.position.z - F; o.position.x = x + dx * c + dz * n; o.position.z = z0 - dx * n + dz * c; o.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), a)) } }
+        const handle = (x: number, y: number, up: boolean, l: number) => { if (it.plain) return; if (it.pull === 'knob') { const c = up ? y + l / 2 : y; add(new THREE.SphereGeometry(.014, 24, 16), hm, x, c, F + .02); add(cyl(.005, .007, .014, 16), hm, x, c, F + .006, Math.PI / 2) } else if (up) b(hm, .012, l, .022, x, y, F + .011, .003); else b(hm, l, .012, .022, x, y - .006, F + .011, .003) }
+        const pairs = (a?: typeof V[number], z?: typeof V[number]) => !!a && !!z && a.p.part === z.p.part && a.p.is === 'door' && z.p.is === 'door' && a.p.hinge === 'left' && z.p.hinge === 'right' && a.p.rail === z.p.rail && Math.abs(a.X1 - z.X0) < .001 && Math.abs(a.y - z.y) < .001
+        // Blocks that stay shut are drawn in one piece, so their top and sides have no joins.
+        for (let i = 0; i < V0.length;) { const v = V0[i]; if (v.hollow || v.p.curve) { i++; continue } let j = i; while (j + 1 < V0.length && V0[j + 1].p.part === v.p.part && !V0[j + 1].hollow) j++; const w = V0[j].X1 - v.X0, x = (v.X0 + V0[j].X1) / 2; b(m, w, v.h, D - t, x, v.y, -t / 2, .001); b(dk, Math.max(.002, w - .004), Math.max(.002, v.h - .004), .004, x, v.y + .002, F - t + .002, .001); i = j + 1 }
+        // A dark line where one front ends and the next begins, so each door can be told apart.
+        V0.forEach((v, i) => { const { p, h, y, X1 } = v, foot = base(v), opens = p.is === 'door' || p.is === 'drawer', next = V0[i + 1]; if (!v.hollow && next && !next.hollow && !p.tiny && !next.p.tiny && Math.abs(next.X0 - X1) < .001 && Math.abs(next.y - y) < .001 && (opens || next.p.is === 'door' || next.p.is === 'drawer')) b(dk, .005, h - foot - .004, .004, X1 - (next.p.curve ? .002 : 0), y + foot, F - .0035, .0005) })
+        V.forEach((v, i) => {
+          const { p, w, h, x, y, X0, X1 } = v, foot = base(v), opens = p.is === 'door' || p.is === 'drawer'
+          if (p.curve && !v.hollow && !opens) { prism(m, p.x0 / 100, p.x1 / 100, y, y + h); return }
+          if (v.hollow || p.curve) {
+            // The cabinet behind it: sides, back, base and top, following a rounded end.
+            const tb = Math.min(.018, D / 4, w / 6), shelf = (x0: number, x1: number, v: number, k = tb, q = t) => prism(m, x0 + W / 2, x1 + W / 2, v, v + k, q), L = !pairs(V[i - 1], v), R = !pairs(v, V[i + 1]), q0 = p.is === 'open' ? .001 : t, up = y + (p.is === 'open' && foot > .02 ? .06 : foot > .02 ? foot : 0), iw = w - (L ? tb : 0) - (R ? tb : 0), cx = x + ((L ? tb : 0) - (R ? tb : 0)) / 2
+            b(m, w - .002, h, .01, x, y, -F + .006, .001); if (up > y) b(dk, w, up - y, D - t - .02, x, y, -.01 - t / 2, .001)
+            const side = (sx: number, X: number) => { const fr = p.curve && sx === p.curve ? F - (sx < 0 ? bl : br) : front(W, D, bl, br, clamp(X, -W / 2 + .001, W / 2 - .001)) - q0; if (fr + F > .02) b(m, tb, h - (up - y), fr + F, X - sx * tb / 2, up, (fr - F) / 2, .001) }; if (L) side(-1, X0); if (R) side(1, X1)
+            const x0 = p.curve < 0 ? X0 : X0 + (L ? tb : 0), x1 = p.curve > 0 ? X1 : X1 - (R ? tb : 0); shelf(x0, x1, up, tb, q0); shelf(x0, x1, y + h - tb, tb, q0); const lo = up + tb, ih = y + h - tb - lo
+            if (p.is !== 'drawer') { const rail = p.rail && ih > .7 && D > .3, high = rail && ih > 1.5 ? lo + ih - .32 : 0; if (high) shelf(x0, x1, high, .016, q0 + .02); if (rail && !p.curve) add(cyl(.0125, .0125, iw, 20), hm, cx, (high || lo + ih) - .07, -t / 2, 0, 0, Math.PI / 2); const n = rail ? 0 : Math.min(9, Math.max(0, Math.round(ih / .36) - 1)); for (let k = 1; k <= n; k++) shelf(x0, x1, lo + ih * k / (n + 1) - .008, .016, q0 + .012) }
+          }
+          if (p.is === 'open') return
+          if (p.is === 'drawer') { const n = p.n, dh = (h - foot) / n; for (let k = 0; k < n; k++) { const from = G.children.length, dy = y + foot + dh * k; b(m, Math.max(.003, w - .004), dh - .004, th, x, dy + .002, F - th / 2, .0015); handle(x, dy + dh - Math.min(.05, dh / 2), false, Math.min(.32, w * .5)); if (v.hollow) { tray(m, w - .06, Math.max(.03, dh * .6), D - .08, x, dy + .03, -.03); const out = (D - .08) * (.7 - .5 * k / n); for (const o of G.children.slice(from)) o.position.z += out } } }
+          else { const from = G.children.length, left = p.hinge === 'left', s = left ? 1 : -1, l = Math.min(.32, h * .3)
+            if (p.curve) { add(bent(W, D, bl, br, p.x0 / 100 + .002, p.x1 / 100 - (p.curve > 0 ? 0 : .002), y + .002, y + h - .002, Math.max(.004, th)), m) } else b(m, Math.max(.003, w - .004), h - foot - .002, th, x, y + foot, F - th / 2, .0015)
+            if (p.is === 'door' && !p.tiny) { const hy = y > 1.2 ? y + .05 : y + foot + clamp(.95 - y - foot, .04, Math.max(.04, h - foot - l - .05)), hx = p.curve ? (s === p.curve ? x + s * w * .22 : x + s * (w / 2 - Math.min(.045, w * .3))) : x + s * (w / 2 - .045), was = G.children.length; handle(hx, hy, true, l); if (p.curve) turn(was, hx)
+              if (v.hollow) { const X = left ? X0 : X1; swing(from, X, front(W, D, bl, br, clamp(X, -W / 2 + .0001, W / 2 - .0001)), -s * AJAR) } } }
+          if (it.plain && foot > .02) b(m, w, .028, th, x, 0, F - t / 2 - .003, .001)
+        })
       }
       for (const { q, x0, x1, y0, y1 } of cuts) {
         const w = x1 - x0, h = y1 - y0, x = at(x0, x1), in_ = q.tone === 'wood' ? surface('oak', '#b88f64', { rough: .8, bump: .5 }) : q.tone === 'dark' ? plain('#2f2e2d', .7) : m, S = q.shape, up_ = y1 < H - .001, L = x0 > .001, R = x1 < W - .001, low = y0 > .001
