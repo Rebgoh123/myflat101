@@ -18,7 +18,7 @@ export type Ceiling = { kind: 'flat' | 'cove' | 'side' | 'box'; drop: number; wi
 export type Pattern = { id: string; name: string; src: string; w: number; h: number; /** Its average colour, for the plan. */ color: string }
 /** An opening in a box-up, in centimetres from its bottom left. */
 /** What one part of a cabinet front is. `x` and `y` are its middle as a share of the piece, so it finds its place again when the size changes. */
-export type Leaf = { x: number; y: number; is?: 'door' | 'drawer' | 'open' | 'fixed'; /** The side it hinges on; the handle is on the other. */ hinge?: 'left' | 'right'; /** Drawers stacked. */ n?: number; /** A hanging rail inside instead of shelves. */ rail?: boolean; /** Shelves in an open part. Without it a tall part gets some and a hole gets none. */ racks?: number }
+export type Leaf = { x: number; y: number; is?: 'door' | 'drawer' | 'open' | 'fixed'; /** The side it hinges on; the handle is on the other. */ hinge?: 'left' | 'right'; /** Drawers stacked. */ n?: number; /** A hanging rail inside instead of shelves. */ rail?: boolean; /** Shelves in an open part. Without it a tall part gets some and a hole gets none. */ racks?: number; /** Nothing inside and no back: the door opens onto the wall, or a real door, behind. */ bare?: boolean }
 export type Cut = { id: string; x: number; y: number; w: number; h: number; shape?: 'soft' | 'arch' | 'round'; /** No back: you see, or walk, right through. */ through?: boolean; light?: boolean; shelves?: number; tone?: 'wood' | 'dark' }
 export type Front = 'panel' | 'doors' | 'slats' | 'shelves'
 /** What a worktop is made of. */

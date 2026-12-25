@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import * as I from 'lucide-react'
-import { bends, canHole, curveMax, dropPart, fillHole, heights, isHole, join, LEAST, lines, makeHole, moveCurve, moveLine, moveRow, panelAt, panels, resize, setHeight, setLeaf, setWidth, slide, slides, splitSide, splitUp, squareEnd, widths, type Panel } from './carpentry'
+import { bends, canHole, curveMax, dropPart, fillHole, heights, isHole, join, LEAST, lines, lineUpDoor, makeHole, moveCurve, moveLine, moveRow, panelAt, panels, resize, setHeight, setLeaf, setWidth, slide, slides, splitSide, splitUp, squareEnd, widths, type Panel } from './carpentry'
 import { plan, sane, SHUT } from './make'
 import type { Item } from './model'
 import { Step } from './App'
@@ -63,8 +63,9 @@ export function dropPicked() { const s = useStore.getState(), q = s.sel, it = q?
 /** One small button with a picture. */
 const Act = ({ name, short, icon, bad, off, go }: { name: string; short: string; icon: ReactNode; bad?: boolean; off?: boolean; go: () => void }) => <button className={bad ? 'danger' : ''} aria-label={name} title={name} disabled={off} onClick={go}>{icon}<span>{short}</span></button>
 /** Everything about the doors of a box-up. Click one, then say what it is. */
-export function Doors({ it, up, at, pick }: { it: Item; up: Up; at?: [number, number]; pick: (at?: [number, number]) => void }) {
+export function Doors({ it, up, at, pick, behind }: { behind: [number, number][]; it: Item; up: Up; at?: [number, number]; pick: (at?: [number, number]) => void }) {
   const P = panels(it), on = at ? panelAt(it, ...at) : null, m = Math.max(it.w, it.h) * .01, set = (to: Parameters<typeof setLeaf>[2]) => up(i => setLeaf(i, on!, to)), some = P.some(p => p.is === 'door' || p.is === 'drawer'), box = useRef<HTMLDivElement>(null), above = !!on && on.is === 'drawer' && on.deck < on.y1 - 1, wide = on && widths(it, on), tall = on && heights(it, on), edit = useStore(s => s.edit), curved = bends(it)[0] + bends(it)[1], holes = !!it.cuts?.length, count = !holes || it.seams?.length ? lines(it).length + 1 : it.doors ?? Math.max(1, Math.round(it.w / 50))
+  const real = on && on.y0 < 5 ? [...behind].sort((a, b) => Math.abs(a[0] + a[1] - on.x0 - on.x1) - Math.abs(b[0] + b[1] - on.x0 - on.x1))[0] : undefined, fits = !!on && !!real && on.x0 < real[0] + 6 && on.x1 > real[1] - 6
   /** Back to doors of one size. The curved end is not counted as one. */
   const even = (n: number) => { tap(); up(i => { delete i.seams; delete i.span; delete i.rows; i.doors = holes ? n : Math.max(1, Math.round(n * i.w / Math.max(1, i.w - curved))); i.leaves = i.leaves?.map(({ hinge, ...l }) => l) }) }
   /** Changes sizes, then keeps hold of the same door. */
@@ -85,8 +86,9 @@ export function Doors({ it, up, at, pick }: { it: Item; up: Up; at?: [number, nu
         {on.is === 'open' && <Step id="lf-s" label="Shelves inside" unit="" by={1} v={racksOf(on)} min={0} max={Math.min(9, Math.max(0, Math.floor((on.y1 - on.y0) / 15) - 1))} on={n => set({ racks: Math.round(n) })} />}
         {on.is === 'drawer' && <Step id="lf-n" label="Drawers" unit="" by={1} v={on.n} min={1} max={8} on={n => set({ n: Math.round(n) })} />}
         {(on.is === 'door' || above) && <div className="num"><span>{it.plain ? 'It opens from the' : 'Handle on the'}</span><div className="row two"><button aria-pressed={on.hinge === 'right'} onClick={() => set({ hinge: 'right' })}>Left</button><button aria-pressed={on.hinge === 'left'} onClick={() => set({ hinge: 'left' })}>Right</button></div></div>}
-        {(on.is === 'door' || above) && !on.curve && on.y1 - on.y0 > 80 && it.d > 32 && <div className="num"><span>Inside</span><div className="row two"><button aria-pressed={!on.rail} onClick={() => up(i => { setLeaf(i, on, { rail: false }); i.ajar = true })}>Shelves</button><button aria-label="Hanging rail" aria-pressed={on.rail} onClick={() => up(i => { setLeaf(i, on, { rail: true }); i.ajar = true })}>Rail</button></div></div>}
+        {(on.is === 'door' || above) && !on.curve && on.y1 - on.y0 > 80 && it.d > 32 && <div className="num"><span>Inside</span><div className="row two three"><button aria-pressed={!on.rail && !on.bare} onClick={() => up(i => { setLeaf(i, on, { rail: false, bare: false }); i.ajar = true })}>Shelves</button><button aria-label="Hanging rail" aria-pressed={on.rail} onClick={() => up(i => { setLeaf(i, on, { rail: true, bare: false }); i.ajar = true })}>Rail</button>{on.is === 'door' && <button title="No shelves and no back" aria-pressed={!!on.bare} onClick={() => up(i => { setLeaf(i, on, { rail: false, bare: true }); i.ajar = true })}>Empty</button>}</div></div>}
       </div>
+      {on.bare && (!real ? <p className="note">No shelves and no back, so you see the wall behind.</p> : fits ? <p className="note">Opens onto the real door behind.</p> : <div className="behind"><p className="note">The real door behind does not line up with this part.</p><button onClick={() => size(i => lineUpDoor(i, on, real), q => (q.bare ? 0 : 1e4) + Math.abs(q.x0 + q.x1 - real[0] - real[1]))}>Line up</button></div>)}
       <div className="acts">
         {!hole && <Act name="Make a hole in the middle" short="Hole" icon={<I.SquareDashed size={18} />} off={!canHole(on)} go={() => size(i => { makeHole(i, on) }, q => Math.abs((q.x0 + q.x1 - on.x0 - on.x1) / 2) * 10 + (q.is === 'open' ? 0 : 500) + Math.abs(q.y0 + q.y1 - on.y0 - on.y1) / 2)} />}
         {!hole && !on.curve && <Act name="Split in two" short="Split" icon={<I.Columns2 size={18} />} off={on.x1 - on.x0 < LEAST * 2 + 1} go={() => size(i => splitSide(i, on), by)} />}
@@ -96,7 +98,7 @@ export function Doors({ it, up, at, pick }: { it: Item; up: Up; at?: [number, nu
         {!!on.curve && <Act name="Make this end straight" short="Straight end" icon={<I.Square size={18} />} go={() => size(i => squareEnd(i, on.curve as -1 | 1), by)} />}
         {(wide || tall) && <Act name={`Remove this ${hole ? 'hole' : on.is === 'door' ? 'door' : 'part'}`} short={`Remove ${hole ? 'hole' : on.is === 'door' ? 'door' : 'part'}`} icon={<I.Trash2 size={18} />} bad go={() => { here.current = true; removePart(it, on) }} />}
       </div></div>}</div>
-    {!on && <>{some && <Opener it={it} up={up} what="everything" />}
+    {!on && <>
     {some && <><h3>Handles</h3><div className="chips">{([['bar', 'Bars'], ['knob', 'Knobs'], ['none', 'None']] as const).map(([k, n]) => <button key={k} aria-pressed={(it.plain ? 'none' : it.pull ?? 'bar') === k} onClick={() => up(i => { delete i.plain; delete i.pull; if (k === 'none') i.plain = true; if (k === 'knob') i.pull = 'knob' })}>{n}</button>)}</div>
       {it.plain ? <p className="note">Push a door to open it.</p> : <div className="woods">{METALS.map(([n, c]) => <button key={c} aria-pressed={it.color2 === c} onClick={() => up(i => { i.color2 = c })}><i style={{ background: c }} /><span>{n}</span></button>)}</div>}</>}
     <Step id="bx-n" label="Doors across" unit="" by={1} v={count} min={1} max={Math.max(1, Math.floor((it.w - curved) / 20))} on={n => even(Math.round(n))} />

@@ -24,7 +24,7 @@ export const clash = (cuts: Cut[], c: Cut) => cuts.some(k => k.id !== c.id && k.
 /** Rounded front corners, as a radius for each end. */
 export function bends(it: Pick<Item, 'w' | 'd' | 'curve' | 'bend' | 'oval'>): [number, number] { if (it.bend === 0) return [0, 0]; const r = clamp(it.bend ?? 18, 2, it.oval ? Math.max(2, it.curve === 'both' ? it.w / 2 : it.w - 2) : Math.min(it.d, it.w / 2)); return [it.curve === 'left' || it.curve === 'both' ? r : 0, it.curve === 'right' || it.curve === 'both' ? r : 0] }
 /** One part of a cabinet front, in cm from the bottom left. `part` is the block it belongs to, `curve` the rounded end it follows, `tiny` a filler too small to open. */
-export type Panel = { x0: number; x1: number; y0: number; y1: number; part: number; curve: -1 | 0 | 1; tiny: boolean; is: 'door' | 'drawer' | 'open' | 'fixed'; hinge: 'left' | 'right'; n: number; rail: boolean; racks?: number; /** Where the drawers of a tall part stop. A door closes the rest. */ deck: number }
+export type Panel = { x0: number; x1: number; y0: number; y1: number; part: number; curve: -1 | 0 | 1; tiny: boolean; is: 'door' | 'drawer' | 'open' | 'fixed'; hinge: 'left' | 'right'; n: number; rail: boolean; racks?: number; bare?: boolean; /** Where the drawers of a tall part stop. A door closes the rest. */ deck: number }
 type Front = Pick<Item, 'w' | 'h' | 'd' | 'cuts' | 'curve' | 'bend' | 'top' | 'seams' | 'doors' | 'leaves' | 'span' | 'rows' | 'oval'>
 /** Every part of a box-up with cabinet doors: what opens, and from which side. */
 export function panels(it: Front): Panel[] {
@@ -39,7 +39,7 @@ export function panels(it: Front): Panel[] {
   })
   let part = parts.length; for (const r of Array.isArray(it.rows) ? it.rows : []) { const k = r ? out.findIndex(p => !p.tiny && r.x * W > p.x0 && r.x * W < p.x1 && r.y > p.y0 + LEAST - .5 && r.y < p.y1 - LEAST + .5) : -1; if (k < 0) continue; const p = out[k]; out.splice(k, 1, { ...p, y1: r.y, deck: r.y, part: part++ }, { ...p, y0: r.y, part: part++ }) }
   for (const l of Array.isArray(it.leaves) ? it.leaves : []) { const p = l && out.find(p => !p.tiny && holds(p, l.x * W, l.y * H)); if (!p) continue
-    if (l.is && !(p.curve && l.is === 'drawer')) p.is = l.is; if (l.hinge === 'left' || l.hinge === 'right') p.hinge = l.hinge; p.n = clamp(Math.round(l.n ?? 3) || 3, 1, 8); p.rail = !!l.rail; if (Number.isFinite(l.racks)) p.racks = clamp(Math.round(l.racks!), 0, 9); const h = p.y1 - p.y0; if (p.is === 'drawer' && h > 150) p.deck = p.y0 + Math.min(p.n * 24 + 8, h * .6) }
+    if (l.is && !(p.curve && l.is === 'drawer')) p.is = l.is; if (l.hinge === 'left' || l.hinge === 'right') p.hinge = l.hinge; p.n = clamp(Math.round(l.n ?? 3) || 3, 1, 8); p.rail = !!l.rail; p.bare = !!l.bare && p.is === 'door' && !p.curve; if (p.bare) p.rail = false; if (Number.isFinite(l.racks)) p.racks = clamp(Math.round(l.racks!), 0, 9); const h = p.y1 - p.y0; if (p.is === 'drawer' && h > 150) p.deck = p.y0 + Math.min(p.n * 24 + 8, h * .6) }
   // A hole between two parts stays a hole, however big it gets.
   const level = (p: Panel, y: number) => it.rows!.some(r => r && Math.abs(r.y - y) < .2 && r.x * W > p.x0 && r.x * W < p.x1); if (Array.isArray(it.rows)) for (const p of out) if (p.is === 'open' && p.racks === undefined && level(p, p.y0) && level(p, p.y1)) p.racks = 0
   return out
@@ -56,11 +56,11 @@ const near = (a: number, b: number) => Math.abs(a - b) < .2
 /** The upright lines between doors that can be moved, in cm from the left. Ends, curves and openings stay where they are. */
 export function lines(it: Front): number[] { const [bl, br] = bends(it), stay = [0, it.w, ...(bl ? [bl] : []), ...(br ? [it.w - br] : []), ...cutsOf(it).flatMap(c => [c.x, c.x + c.w])], out: number[] = []; for (const x of panels(it).filter(p => !p.curve).flatMap(p => [p.x0, p.x1]).sort((a, b) => a - b)) if (!stay.some(s => near(s, x)) && !out.some(o => near(o, x))) out.push(x); return out }
 const edges = (it: Front) => { const out: number[] = []; for (const x of panels(it).flatMap(p => [p.x0, p.x1]).sort((a, b) => a - b)) if (!out.some(o => near(o, x))) out.push(x); return out }
-type Look = Pick<Panel, 'is' | 'hinge' | 'n' | 'rail' | 'racks'>
+type Look = Pick<Panel, 'is' | 'hinge' | 'n' | 'rail' | 'racks' | 'bare'>
 /** Where to remember a part, as a share of the width. A curved end keeps its size when the piece grows, so it is held by its outer edge. */
 const spot = (it: Front, x0: number, x1: number) => { const [l, r] = bends(it), m = (x0 + x1) / 2; return l && m < l ? .001 : r && m > it.w - r ? .999 : m / it.w }
 /** Writes down what every part is, so nothing changes its mind when the sizes do. */
-const keep = (it: Item, of: (p: Panel, i: number) => Look) => { it.leaves = []; it.leaves = panels(it).flatMap((p, i) => { if (p.tiny) return []; const q = of(p, i); return [{ x: spot(it, p.x0, p.x1), y: (p.y0 + p.y1) / 2 / it.h, is: q.is, hinge: q.hinge, n: q.n, ...(q.rail ? { rail: true } : {}), ...(q.racks === undefined ? {} : { racks: q.racks }) }] }) }
+const keep = (it: Item, of: (p: Panel, i: number) => Look) => { it.leaves = []; it.leaves = panels(it).flatMap((p, i) => { if (p.tiny) return []; const q = of(p, i); return [{ x: spot(it, p.x0, p.x1), y: (p.y0 + p.y1) / 2 / it.h, is: q.is, hinge: q.hinge, n: q.n, ...(q.rail ? { rail: true } : {}), ...(q.racks === undefined ? {} : { racks: q.racks }), ...(q.bare ? { bare: true } : {}) }] }) }
 const under = (P: Panel[], p: Panel) => { const x = (p.x0 + p.x1) / 2, y = (p.y0 + p.y1) / 2; return P.find(q => holds(q, x, y)) ?? p }
 const seam = (it: Item, X: number[]) => { X = X.sort((a, b) => a - b); if (X.length) { it.seams = X; it.span = it.w } else { delete it.seams; delete it.span; it.doors = 1 } }
 /** Moves the upright line at `from` to `to`: one door gets bigger and its neighbour smaller. */
@@ -224,11 +224,25 @@ export function openWall(L: Level, g: Graph, p: Pt, w: number, d: number) {
   return best?.v ?? null
 }
 export const onRun = place
+/** An empty part that a real door behind it can be reached through. In cm from the left of the piece. */
+export const passes = (it: Item, x0: number, x1: number) => it.front === 'doors' && !!it.leaves?.some(l => l?.bare) && panels(it).some(p => p.bare && p.y0 + it.elev < 5 && p.y1 > 150 && p.x0 < x0 + 6 && p.x1 > x1 - 6)
+/** The real doors in the wall behind a box-up, in cm from its left. */
+export function doorsBehind(L: Level, g: Graph, it: Item): [number, number][] { const w = wallOf(L, g, it); return w ? w.run.holes.filter(h => h.kind !== 'window' && h.kind !== 'half' && h.kind !== 'open').map(h => [h.x0 - w.at + it.w / 2, h.x1 - w.at + it.w / 2] as [number, number]).filter(([a, b]) => b > 5 && a < it.w - 5) : [] }
+/** Makes a part wide enough, and in the right place, for the door behind it. */
+export function lineUpDoor(it: Item, p: Panel, [a, b]: [number, number]) {
+  const at = () => panels(it).find(q => q.bare && q.x1 > a && q.x0 < b) ?? panels(it).filter(q => q.bare).sort((u, v) => Math.abs(u.x0 + u.x1 - a - b) - Math.abs(v.x0 + v.x1 - a - b))[0]
+  for (let k = 0; k < 8; k++) { const q = at(); if (!q) return; const left = q.x0 > a - 3, right = q.x1 < b + 3; if (!left && !right) return
+    const [l, r] = bends(it), X = lines(it); if (right && r && near(q.x1, it.w - r)) moveCurve(it, it.w - b - 3); else if (right && X.some(x => near(x, q.x1))) moveLine(it, q.x1, b + 3)
+    const n = at(); if (n && n.x0 > a - 3) { if (l && near(n.x0, l)) moveCurve(it, a - 3); else if (X.some(x => near(x, n.x0))) moveLine(it, n.x0, a - 3) }
+    const z = at(); if (!z || z.x0 <= a - 2.9 && z.x1 >= b + 2.9) return
+    // A door in the way that is already as narrow as it can be makes room.
+    const by = panels(it).filter(e => !e.curve && !e.bare && !e.tiny && e.x1 - e.x0 < LEAST + .3 && (z.x0 > a - 2.9 && near(e.x1, z.x0) || z.x1 < b + 2.9 && near(e.x0, z.x1)))[0]; if (!by) return; const S = lines(it), out = near(by.x1, z.x0) ? z.x0 : z.x1, P = panels(it); seam(it, S.filter(x => !near(x, out))); keep(it, e => e.x0 < z.x1 - 1 && e.x1 > z.x0 + 1 ? z : under(P, e)) }
+}
 /** Doors and windows this box-up hides and has no opening for. */
 export function hides(it: Item, run: Run, at: number): Cut | null {
   const cuts = cutsOf(it), x = at - it.w / 2
-  for (const h of run.holes) { if (h.kind === 'open' || h.kind === 'half' || h.shut) continue; const c: Cut = { id: uid(), x: Math.max(0, h.x0 - x), y: Math.max(0, h.y0 - it.elev), w: 0, h: 0, through: true }; c.w = Math.min(it.w, h.x1 - x) - c.x; c.h = Math.min(it.h, h.y1 - it.elev) - c.y; if (c.w > 10 && c.h > 10 && !clash(cuts, c)) return c }
+  for (const h of run.holes) { if (h.kind === 'open' || h.kind === 'half' || h.shut || h.kind !== 'window' && passes(it, h.x0 - x, h.x1 - x)) continue; const c: Cut = { id: uid(), x: Math.max(0, h.x0 - x), y: Math.max(0, h.y0 - it.elev), w: 0, h: 0, through: true }; c.w = Math.min(it.w, h.x1 - x) - c.x; c.h = Math.min(it.h, h.y1 - it.elev) - c.y; if (c.w > 10 && c.h > 10 && !clash(cuts, c)) return c }
   return null
 }
 /** Whether you can walk through a box-up here. */
-export const gapAt = (it: Item, x: number, pad: number) => cutsOf(it).some(c => c.through && c.y + it.elev < 5 && c.h > 180 && x > c.x - it.w / 2 + pad && x < c.x + c.w - it.w / 2 - pad)
+export const gapAt = (it: Item, x: number, pad: number) => cutsOf(it).some(c => c.through && c.y + it.elev < 5 && c.h > 180 && x > c.x - it.w / 2 + pad && x < c.x + c.w - it.w / 2 - pad) || !!it.ajar && it.front === 'doors' && !!it.leaves?.some(l => l?.bare) && panels(it).some(p => p.bare && p.y0 + it.elev < 5 && p.y1 > 180 && x > p.x0 - it.w / 2 + pad && x < p.x1 - it.w / 2 - pad)

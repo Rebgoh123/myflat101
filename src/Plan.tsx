@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from './store'
 import { bends, stick } from './carpentry'
 import { wardrobe, bounds, clamp, clearSides, clipped, dist, extent, faceAt, lowered, metres, OPENING, project, roomFloor, roomSize, snapToWalls, uid, type Graph, type Item, type Level, type OpeningKind, type Pt, type Wall } from './model'
+import { walled } from './flow'
 import { DEF } from './catalog'
 import { isOuter, along as at, clash, fit, join, LEAST, panes, part, runAt, moved, settleAll, straighten } from './walls'
 
@@ -81,7 +82,7 @@ export default function Plan({ level, graph, onWalker }: { level: Level; graph: 
     if (mini) { onWalker!(p); return }
     if (touches.current.size === 2) { drag.current = { t: 'pinch' }; return }
     if (e.button === 1 || e.button === 2) { drag.current = { t: 'pan', x: e.clientX, y: e.clientY, v }; return }
-    if (tool === 'wall') { const q = snap(p, draft, e.shiftKey); if (draft) { if (dist(draft, q) < 5) { setDraft(null); return } const closes = level.walls.some(w => project(q, w.a, w.b).d < 2); edit(l => { l.walls.push({ id: uid(), a: draft, b: q, t: 10 }) }, { sync: true }); setDraft(closes ? null : q) } else setDraft(q); return }
+    if (tool === 'wall') { const q = snap(p, draft, e.shiftKey); if (draft) { if (dist(draft, q) < 5) { setDraft(null); return } const closes = level.walls.some(w => project(q, w.a, w.b).d < 2); const id = uid(); edit(l => { l.walls.push({ id, a: draft, b: q, t: 10 }) }, { sync: true }); setDraft(closes ? null : q); if (closes) walled(id) } else setDraft(q); return }
     if (tool === 'room') { const q = snap(p); setDraft(q); setCur(q); drag.current = { t: 'rect' }; return }
     if (tool === 'scale' || tool === 'measure') { const q = tool === 'measure' ? snap(p, draft, true) : p; if (draft && !scale && dist(draft, q) < 8) return; if (draft && !scale) { setScale([draft, q]); setLen('') } else { setScale(null); setDraft(q) } return }
     if (isOpening(tool)) { const h = nearWall(p); if (h) s.put(tool, h.wall.id, h.at); else s.say('Click on a grey wall.'); return }

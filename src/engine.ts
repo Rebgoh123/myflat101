@@ -372,7 +372,7 @@ export class Engine {
     const out: Pt[] = []; let a = here, i = 0; while (i < raw.length) { let j = raw.length - 1; while (j > i && !clear(a, raw[j])) j--; out.push(raw[j]); a = raw[j]; i = j + 1 } return out
   }
   /** Tells whether a point is on top of furniture. */
-  solid() { const R = this.doc.levels[this.level].items.filter(i => i.elev < 60 && i.h > 25 && !DEF[i.kind].flat).map(i => ({ i, c: Math.cos((i.rot * Math.PI) / 180), s: Math.sin((i.rot * Math.PI) / 180) })); return (p: Pt, pad = 12) => R.some(({ i, c, s }) => { const x = p.x - i.x, y = p.y - i.y; return Math.abs(x * c + y * s) < i.w / 2 + pad && Math.abs(y * c - x * s) < i.d / 2 + pad && !(i.cuts && gapAt(i, x * c + y * s, pad)) }) }
+  solid() { const R = this.doc.levels[this.level].items.filter(i => i.elev < 60 && i.h > 25 && !DEF[i.kind].flat).map(i => ({ i, c: Math.cos((i.rot * Math.PI) / 180), s: Math.sin((i.rot * Math.PI) / 180) })); return (p: Pt, pad = 12) => R.some(({ i, c, s }) => { const x = p.x - i.x, y = p.y - i.y; return Math.abs(x * c + y * s) < i.w / 2 + pad && Math.abs(y * c - x * s) < i.d / 2 + pad && !((i.cuts || i.leaves) && gapAt(i, x * c + y * s, pad)) }) }
   doorway(p: Pt) { return this.solids.some(e => { const r = project(p, e.a, e.b), at = e.from + r.t * (e.to - e.from); return r.d < e.wall.t / 2 + 18 && this.doc.levels[this.level].openings.some(o => o.wall === e.wall.id && o.sill < 20 && Math.abs(at - o.at) < o.w / 2) }) }
   walkTo(p: Pt) { this.path = this.route(p); this.wake(4); return this.path.length > 0 }
   /** Where a click in the walking view lands on the floor, a little short of whatever was clicked. */
