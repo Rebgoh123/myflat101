@@ -23,7 +23,7 @@ export function loadModel(name: string) {
   if (!waiting.has(name)) waiting.set(name, new GLTFLoader().loadAsync(pieceUrl(name) ?? assetUrl(MODELS[`./assets/models/${name}.glb`])).then(g => {
     g.scene.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) { deinterleaveGeometry(m.geometry); m.castShadow = m.receiveShadow = true } })
     loaded.set(name, g.scene); onModel(name)
-  }))
+  }).catch(e => { waiting.delete(name); throw e }))
   return waiting.get(name)!
 }
 
@@ -40,7 +40,12 @@ export function compact(root: THREE.Group) {
 }
 /** Simulated bedding used by each bed. */
 export const SIM: Record<string, string> = { bedK: 'bedK', bedQ: 'bedQ', bedS: 'bedS', bedU: 'bedQ' }
-const geo = new Map<string, THREE.BufferGeometry>()
+/** Shapes are kept for reuse. Beyond about 150 MB the ones unused for longest go, so dragging a size cannot fill the memory. */
+const weigh = (g: THREE.BufferGeometry) => Object.values(g.attributes).reduce((n, a) => n + (a.array?.byteLength ?? 0), g.index?.array.byteLength ?? 0)
+const geo = new class extends Map<string, THREE.BufferGeometry> { sum = 0
+  get(k: string) { const g = super.get(k); if (g) { super.delete(k); super.set(k, g) } return g }
+  set(k: string, g: THREE.BufferGeometry) { const o = super.get(k); if (o) this.sum -= weigh(o); super.set(k, g); this.sum += weigh(g); for (const [q, v] of this) { if (this.sum < 15e7 || q === k) break; super.delete(q); this.sum -= weigh(v); v.dispose() } return this }
+}()
 /** Maps UVs in real metres by face direction, with wood grain following the long side. */
 function mapUV(g: THREE.BufferGeometry, dims: number[]) {
   const n = g.index ? g.toNonIndexed() : g, p = n.attributes.position, uv = new Float32Array(p.count * 2)

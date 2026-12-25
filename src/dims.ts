@@ -1,6 +1,6 @@
 /** Finds printed dimensions (a number over a line with end marks) and reads the numbers by comparing shapes, no AI. */
 export type Ink = { w: number; h: number; d: Uint8Array } // darkness, 0 to 255
-export type Dim = { hor: boolean; c: number; a: number; b: number; text: string; value: number; box: [number, number, number, number]; ok: boolean }
+export type Dim = { hor: boolean; c: number; a: number; b: number; text: string; value: number; box: [number, number, number, number]; ok: boolean; dot?: number }
 export type Comp = { x0: number; y0: number; x1: number; y1: number; n: number }
 const GW = 14, GH = 20, DARK = 110
 /** Quarter turn clockwise, so text that reads bottom to top becomes level. */
@@ -32,7 +32,7 @@ const templates = (): Tpl[] => bank ??= (() => {
 const readDigit = (p: Ink, c: Comp): [string, number] => { const r = (c.x1 - c.x0 + 1) / (c.y1 - c.y0 + 1); if (r < .3) return ['1', .8]; const g = grid(p, c); let best = '', s = -1; for (const t of templates()) { if (t.ch === '1' ? r > t.r * 1.5 : r > t.r * 1.7 || r < t.r * .45) continue; let k = 0; for (let i = 0; i < g.length; i++) k += g[i] * t.g[i]; if (k > s) { s = k; best = t.ch } } return [best, s] }
 type Text = { text: string; score: number; x0: number; x1: number; y0: number; y1: number; parts: Comp[] }
 function strings(p: Ink): Text[] {
-  const all = comps(p, Math.max(p.w, p.h) * .035), big = all.filter(c => c.y1 - c.y0 >= 8 && c.y1 - c.y0 > (c.x1 - c.x0) * .75).sort((a, b) => a.x0 - b.x0), used = new Set<Comp>(), out: Text[] = []
+  const all = comps(p, Math.max(p.w, p.h) * .035), big = all.filter(c => c.y1 - c.y0 >= 8 && c.y1 - c.y0 > (c.x1 - c.x0) * .75).sort((a, b) => a.x0 - b.x0), used = new Set<Comp>(), out: Text[] = []; if (big.length > 4000) return out // a photo or dense pattern, not lettering
   for (const c0 of big) {
     if (used.has(c0)) continue; const g = [c0], h = c0.y1 - c0.y0 + 1
     for (;;) { const l = g[g.length - 1], n = big.find(c => !used.has(c) && !g.includes(c) && c.x0 > l.x0 && c.x0 - l.x1 < h * .75 && c.x0 - l.x1 > -2 && Math.abs(c.y0 - c0.y0) < h * .16 && Math.abs(c.y1 - c0.y1) < h * .16); if (!n) break; g.push(n) }
@@ -77,4 +77,35 @@ export function readDims(ink: Ink): { cmPerPx: number | null; dims: Dim[]; read:
   const span = Math.max(...best.map(o => o.c.v)), unit = span < 60 ? 100 : span < 1600 && !best.some(o => o.c.v >= 1600) ? 1 : .1
   const mk = ({ c, hor }: (typeof all)[number], ok: boolean): Dim => { const b: Dim['box'] = [c.t.x0, c.t.y0, c.t.x1, c.t.y1], f = (y: number) => ink.h - 1 - y; return hor ? { hor, c: c.c, a: c.a, b: c.b, text: c.t.text, value: c.v * unit, box: b, ok } : { hor, c: c.c, a: f(c.b), b: f(c.a), text: c.t.text, value: c.v * unit, box: [b[1], f(b[2]), b[3], f(b[0])], ok } }
   return { cmPerPx: ratio * unit, dims: best.map(o => mk(o, true)), read: texts.size }
+}
+/** Measurement lines that end in round dots, found by their shape alone, so a number that could not be read still counts. */
+export function dotted(p: Ink, K: number): { dims: Dim[]; dots: { x: number; y: number; d: number }[] } {
+  const { w, h } = p, cm = (n: number) => n / K, r = Math.max(2, Math.round(cm(6) / 2)), on = new Uint8Array(w * h), out: Dim[] = []
+  // Round, solid and small: shave the sides off everything and keep what is left standing.
+  for (let y = r; y < h - r; y++) for (let x = r; x < w - r; x++) if (p.d[y * w + x] > 128) { let ok = true; for (let k = -r; k <= r && ok; k++) ok = p.d[y * w + x + k] > 128 && p.d[(y + k) * w + x] > 128; if (ok) on[y * w + x] = 255 }
+  const run = (x: number, y: number, dx: number, dy: number) => { let n = 0; while (n < cm(40) && x >= 0 && y >= 0 && x < w && y < h && p.d[y * w + x] > 128) { x += dx; y += dy; n++ } return n }
+  const dots: { x: number; y: number; d: number }[] = []
+  for (const c of comps({ w, h, d: on }, cm(40))) {
+    // Two dots that touch, one on each face of a wall, are taken apart.
+    const cw = c.x1 - c.x0 + 1, ch = c.y1 - c.y0 + 1, k = Math.min(cw, ch) / 2, at = cw > ch * 1.35 ? [[c.x0 + k, c.y0 + ch / 2], [c.x1 - k, c.y0 + ch / 2]] : ch > cw * 1.35 ? [[c.x0 + cw / 2, c.y0 + k], [c.x0 + cw / 2, c.y1 - k]] : [[c.x0 + cw / 2, c.y0 + ch / 2]]
+    if (Math.min(cw, ch) > cm(17) || Math.max(cw, ch) > cm(30)) continue
+    for (const [fx, fy] of at) { const x = Math.round(fx), y = Math.round(fy), diag = [run(x, y, 1, 1) + run(x, y, -1, -1) - 1, run(x, y, 1, -1) + run(x, y, -1, 1) - 1].map(n => n * 1.414); if (Math.min(...diag) > cm(5) && Math.max(...diag) < cm(24)) dots.push({ x, y, d: Math.min(...diag) }) }
+  }
+  for (const hor of [true, false]) {
+    const m = (o: { x: number; y: number }) => hor ? o.x : o.y, n = (o: { x: number; y: number }) => hor ? o.y : o.x, D = (a: number, b: number) => p.d[hor ? b * w + a : a * w + b] ?? 0
+    for (const s of dots) {
+      const e = dots.filter(o => m(o) - m(s) > cm(15) && Math.abs(n(o) - n(s)) <= Math.max(2, cm(2))).sort((a, b) => m(a) - m(b))[0]; if (!e) continue
+      const c = Math.round((n(s) + n(e)) / 2), from = m(s) + s.d, to = m(e) - e.d; let all = 0, ink = 0, lone = 0, fat = 0, wall = false
+      for (let a = Math.round(from); a < to; a += 2) { all++; let k = 0; for (let z = -2; z <= 2; z++) k = Math.max(k, D(a, c + z)); if (k > 60) ink++; let f = 0; for (let z = -Math.round(cm(15)); z <= cm(15); z++) if (D(a, c + z) > 128) f++; fat = f > cm(9) ? fat + 2 : 0; if (fat > cm(7)) wall = true; let u = 0; for (const q of [-1, 1]) for (let z = Math.ceil(cm(5)); z < cm(16); z++) if (D(a, c + q * z) > 60) { u++; break } if (!u) lone++ }
+      if (!wall && all && ink > .95 * all && lone > .2 * all) out.push({ hor, c, a: m(s), b: m(e), text: '', value: 0, box: [0, 0, 0, 0], ok: false, dot: (s.d + e.d) / 2 })
+    }
+    // A line whose other dot is swallowed by a black wall ends at that wall.
+    for (const s of dots) for (const dir of [-1, 1]) {
+      if (out.some(o => o.hor === hor && Math.abs(o.c - n(s)) < cm(3) && Math.abs((dir > 0 ? o.a : o.b) - m(s)) < cm(3))) continue
+      const c = Math.round(n(s)); let a = Math.round(m(s) + dir * s.d), all = 0, lone = 0, miss = 0, fat = 0, end = false
+      for (; a > 0 && a < (hor ? w : h) && miss < 3; a += dir) { let k = 0, u = 0; for (let z = -2; z <= 2; z++) k = Math.max(k, D(a, c + z)); miss = k > 60 ? 0 : miss + 1; for (let z = -Math.round(cm(15)); z <= cm(15); z++) if (D(a, c + z) > 128) u++; fat = u > cm(9) ? fat + 1 : 0; if (fat > cm(7)) { a -= dir * fat; end = true; break } all++; let q = false; for (const g of [-1, 1]) for (let z = Math.ceil(cm(5)); z < cm(16) && !q; z++) q = D(a, c + g * z) > 60; if (!q) lone++ }
+      if (end && all > cm(60) && lone > .2 * all) out.push({ hor, c, a: dir > 0 ? m(s) : a, b: dir > 0 ? a : m(s), text: '', value: 0, box: [0, 0, 0, 0], ok: false, dot: s.d })
+    }
+  }
+  return { dims: out, dots }
 }

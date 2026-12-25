@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { ensure, unpackDoc } from './pieces'
-import { produce, setAutoFreeze } from 'immer'
+import { current, produce, setAutoFreeze } from 'immer'
 import { analyse, clamp, corners, dist, emptyLevel, extent, faceAt, inside, OPENING, overlap, project, roomFloor, syncRooms, uid, type Doc, type Item, type Level, type OpeningKind, type Pt, type Rect } from './model'
 import { isOuter, fit, hack, join, joinAll, merge, settleAll, shape, split, straighten, untangle, widen } from './walls'
 import { STYLES } from './styles'
@@ -30,13 +30,19 @@ const carry = (was: Item[], now: Item[]) => { if (was === now) return; const old
 const square = (d: Doc): Doc => { const c = JSON.parse(JSON.stringify(d)) as Doc; for (const l of c.levels) straighten(l); return c }
 /** Undo keeps a piece of furniture selected while it still exists, so its choices stay on screen. */
 const still = <T extends { type: string; id: string } | null>(d: Doc, n: number, sel: T): T | null => sel?.type === 'item' && d.levels[n].items.some(i => i.id === sel.id) || sel?.type === 'wall' && (sel as { design?: boolean }).design && d.levels[n].walls.some(w => w.id === sel.id) ? sel : null
+/** Lines up walls after an edit. Works on a plain copy, which is many times faster than on the tracked one. */
+function tidied(l: Level) {
+  const { underlay: _, ...rest } = current(l) as Level, c = JSON.parse(JSON.stringify(rest)) as Level; straighten(c); settleAll(c)
+  for (const k of ['walls', 'openings', 'items', 'rooms', 'faces'] as const) { const a = rest[k] as unknown[] | undefined, b = c[k] as unknown[] | undefined; if (!a || !b) { if (b) (l as any)[k] = b; continue }
+    if (a.length !== b.length) (l as any)[k] = b; else b.forEach((v, i) => { if (JSON.stringify(v) !== JSON.stringify(a[i])) (l as any)[k][i] = v }) }
+}
 export const useStore = create<S>((set, get) => ({
   doc: null, level: 0, past: [], future: [], sel: null, tool: 'select', view: 'split', panel: 'plan', hour: 15, sunDir: 215, cutaway: true, saved: true, toast: '', oops: false, preview: null, focus: null, bare: false, dims: false, notes: {},
   set: p => set(p),
-  open: d => { const doc = ensure(square(d)); set({ doc, level: 0, past: [], future: [], sel: null, preview: null, focus: null, tool: 'select', saved: true, notes: {}, view: doc.levels[0].walls.length ? '3d' : 'plan', panel: doc.levels[0].walls.length ? 'do' : 'plan' }) },
+  open: d => { const doc = ensure(square(d)); if (!seen.has(d.id)) seen.set(d.id, d.updated); set({ doc, level: 0, past: [], future: [], sel: null, preview: null, focus: null, tool: 'select', saved: true, notes: {}, view: doc.levels[0].walls.length ? '3d' : 'plan', panel: doc.levels[0].walls.length ? 'do' : 'plan' }) },
   close: () => set({ doc: null, sel: null }),
   begin: () => { const { doc, past } = get(); if (doc) set({ past: [...past.slice(-79), doc], future: [] }) },
-  edit: (f, o = {}) => { const { doc, level } = get(); if (!doc) return; if (!o.live) get().begin(); let next = produce(doc, d => { const was = doc.levels[level].items; f(d.levels[level], d); if (d.levels[level].items.length === was.length) carry(was, d.levels[level].items); if (!o.live && d.levels[level].walls !== doc.levels[level].walls) { straighten(d.levels[level]); settleAll(d.levels[level]) } if (o.sync) syncRooms(d.levels[level]); d.updated = Date.now() }); const l = next.levels[level]; if (l?.faces?.length && (l.walls !== doc.levels[level].walls || l.rooms !== doc.levels[level].rooms)) next = produce(next, d => followFaces(d.levels[level])); set({ doc: next, saved: false }) },
+  edit: (f, o = {}) => { const { doc, level } = get(); if (!doc) return; if (!o.live) get().begin(); let next = produce(doc, d => { const was = doc.levels[level].items; f(d.levels[level], d); if (d.levels[level].items.length === was.length) carry(was, d.levels[level].items); if (!o.live && d.levels[level].walls !== doc.levels[level].walls) { tidied(d.levels[level]) } if (o.sync) syncRooms(d.levels[level]); d.updated = Date.now() }); const l = next.levels[level]; if (l?.faces?.length && (l.walls !== doc.levels[level].walls || l.rooms !== doc.levels[level].rooms)) next = produce(next, d => followFaces(d.levels[level])); set({ doc: next, saved: false }) },
   undo: () => { const { past, doc, future, level } = get(); if (past.length && doc) { const p = past[past.length - 1]; set({ doc: p, past: past.slice(0, -1), future: [doc, ...future], sel: still(p, Math.min(level, p.levels.length - 1), get().sel), saved: false, level: Math.min(level, p.levels.length - 1) }) } },
   redo: () => { const { past, doc, future, level } = get(); if (future.length && doc) set({ doc: future[0], past: [...past, doc], future: future.slice(1), sel: still(future[0], Math.min(level, future[0].levels.length - 1), get().sel), saved: false, level: Math.min(level, future[0].levels.length - 1) }) },
   say: (t, undo = false) => { set({ toast: t, oops: undo }); clearTimeout(hush); hush = window.setTimeout(() => set({ toast: '' }), undo ? 8000 : 5200) },
@@ -125,15 +131,40 @@ export const newDoc = (name: string): Doc => ({ v: 1, id: uid(), name, updated: 
 
 // ---------- storage: everything stays in this browser
 const db = () => new Promise<IDBDatabase>((ok, no) => { const r = indexedDB.open('myflat101', 1); r.onupgradeneeded = () => r.result.createObjectStore('docs', { keyPath: 'id' }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) })
-const run = async <T>(m: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>) => { const d = await db(); return new Promise<T>((ok, no) => { const r = f(d.transaction('docs', m).objectStore('docs')); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) }) }
-export const listDocs = () => run<Doc[]>('readonly', s => s.getAll()).then(l => l.map(ensure).sort((a, b) => b.updated - a.updated))
-export const saveDoc = (d: Doc) => run('readwrite', s => s.put(JSON.parse(JSON.stringify(d))))
+const run = async <T>(m: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>) => { const d = await db(); try { return await new Promise<T>((ok, no) => { const t = d.transaction('docs', m), r = f(t.objectStore('docs')); t.oncomplete = () => ok(r.result); t.onabort = t.onerror = () => no(t.error ?? r.error) }) } finally { d.close() } }
+export const listDocs = () => run<Doc[]>('readonly', s => s.getAll()).then(l => l.flatMap(d => { try { return [ensure(mend(d))] } catch (e) { console.error(e); return [] } }).sort((a, b) => b.updated - a.updated))
+/** When this tab last read or wrote each home, to notice another tab changing it. */
+const seen = new Map<string, number>(); let line: Promise<unknown> = Promise.resolve()
+const queue = <T>(f: () => Promise<T>) => { const p = line.then(f, f); line = p.catch(() => {}); return p }
+const write = async (d: Doc) => { await run('readwrite', s => s.put(JSON.parse(JSON.stringify(d)))); seen.set(d.id, d.updated) }
+export const saveDoc = (d: Doc) => queue(() => write(d))
+/** Saves the open home. If another tab changed the same one, this version becomes a copy, so neither is lost. */
+const keep = (d: Doc) => queue(async () => {
+  const was = await run<Doc | undefined>('readonly', s => s.get(d.id)), mine = seen.get(d.id); if (!was || mine === undefined || was.updated === mine) return write(d)
+  const id = uid(), as = (q: Doc): Doc => q.id === d.id ? { ...q, id, name: q.name + ' (copy)' } : q; await write(as(d)); useStore.setState(s => ({ doc: s.doc && as(s.doc), past: s.past.map(as), future: s.future.map(as), saved: s.doc === d }))
+  useStore.getState().say('This home was also changed in another tab. Yours is now kept as a copy.')
+})
+const FULL = 'This browser could not save. Use Share, then Project file, to keep your work.'
+export { FULL, keep }
 export const deleteDoc = (id: string) => run('readwrite', s => s.delete(id))
 let timer = 0
-useStore.subscribe((s, p) => { if (s.doc && s.doc !== p.doc && !s.saved) { clearTimeout(timer); timer = window.setTimeout(() => { const d = useStore.getState().doc; if (d) saveDoc(d).then(() => { if (useStore.getState().doc === d) useStore.setState({ saved: true }) }).catch(() => s.say('This browser could not save. Use Share, then Project file.')) }, 500) } })
+useStore.subscribe((s, p) => { if (s.doc && s.doc !== p.doc && !s.saved) { clearTimeout(timer); timer = window.setTimeout(() => { const d = useStore.getState().doc; if (d) keep(d).then(() => { if (useStore.getState().doc === d) useStore.setState({ saved: true }) }).catch(() => s.say(FULL)) }, 500) } })
 /** Save now, for the Save button and ⌘S. Changes are also kept by themselves half a second after they are made. */
-export async function saveNow() { const { doc, say } = useStore.getState(); if (!doc) return; clearTimeout(timer); try { await saveDoc(doc); if (useStore.getState().doc === doc) useStore.setState({ saved: true }); say('Saved in this browser. To keep a copy, use Share.') } catch { say('This browser could not save. Use Share, then Project file.') } }
-addEventListener('pagehide', () => { const { doc, saved } = useStore.getState(); if (doc && !saved) saveDoc(doc).catch(() => {}) })
-export function readDoc(t: string): Doc { const d = JSON.parse(t); if (d?.v !== 1 || !Array.isArray(d.levels) || !d.levels.length || !d.style) throw new Error('Not a Myflat101 project file'); return unpackDoc(d) }
+export async function saveNow() { const { doc, say } = useStore.getState(); if (!doc) return; clearTimeout(timer); try { await keep(doc); if (useStore.getState().doc === doc) useStore.setState({ saved: true }); say('Saved in this browser. To keep a copy, use Share.') } catch { say(FULL) } }
+addEventListener('pagehide', () => { const { doc, saved } = useStore.getState(); if (doc && !saved) keep(doc).catch(() => {}) })
+export function readDoc(t: string): Doc { const d = JSON.parse(t); if (d?.v !== 1 || !Array.isArray(d.levels) || !d.levels.length || !d.style) throw new Error('Not a Myflat101 project file'); return unpackDoc(mend(d)) }
+/** Repairs what a damaged or hand-edited file can get wrong, so one bad number cannot break the page. */
+function mend(d: Doc): Doc {
+  const num = (v: unknown, or: number, lo = -1e5, hi = 1e5) => typeof v === 'number' && isFinite(v) ? clamp(v, lo, hi) : or, ok = (...v: unknown[]) => v.every(n => typeof n === 'number' && isFinite(n) && Math.abs(n) < 1e5), list = <T,>(v: T[] | undefined) => (Array.isArray(v) ? v : []).filter(x => x && typeof x === 'object')
+  if (typeof d.id !== 'string') d.id = uid(); d.name = String(d.name ?? 'My home'); d.updated = num(d.updated, Date.now(), 0, 1e15); d.style = { ...STYLES[0], ...d.style }; d.myStyles = list(d.myStyles); d.levels = list(d.levels); if (!d.levels.length) throw new Error('No levels')
+  d.levels.forEach((l, i) => {
+    l.id ??= uid(); l.name = String(l.name ?? 'Level ' + (i + 1)); l.height = num(l.height, 260, 150, 1000)
+    l.walls = list(l.walls).filter(w => w.id && w.a && w.b && ok(w.a.x, w.a.y, w.b.x, w.b.y) && dist(w.a, w.b) > .5); for (const w of l.walls) if (!ok(w.t)) w.t = 10
+    const W = new Set(l.walls.map(w => w.id)); l.openings = list(l.openings).filter(o => o.id && W.has(o.wall) && ok(o.at, o.w) && o.w > 0); for (const o of l.openings) { o.h = num(o.h, 212, 1); o.sill = num(o.sill, 0, 0) }
+    l.rooms = list(l.rooms).filter(r => r.id && ok(r.x, r.y)); l.items = list(l.items).filter(t => t.id && typeof t.kind === 'string' && ok(t.x, t.y))
+    for (const t of l.items) { const D = DEF[t.kind]; t.w = num(t.w, D?.w ?? 60, .1, 3000) || 60; t.d = num(t.d, D?.d ?? 60, .1, 3000); t.h = num(t.h, D?.h ?? 60, .1, 1000); t.rot = num(t.rot, 0); t.elev = num(t.elev, 0, 0, 1000) }
+    if (l.underlay && !(typeof l.underlay.src === 'string' && ok(l.underlay.x, l.underlay.y, l.underlay.w, l.underlay.h) && l.underlay.w > 0 && l.underlay.h > 0)) delete l.underlay; if (l.faces) l.faces = list(l.faces)
+  }); return d
+}
 
 if (import.meta.env?.DEV) Object.assign(window, { S: useStore, readDoc })

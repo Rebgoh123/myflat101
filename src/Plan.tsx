@@ -83,7 +83,7 @@ export default function Plan({ level, graph, onWalker }: { level: Level; graph: 
     if (e.button === 1 || e.button === 2) { drag.current = { t: 'pan', x: e.clientX, y: e.clientY, v }; return }
     if (tool === 'wall') { const q = snap(p, draft, e.shiftKey); if (draft) { if (dist(draft, q) < 5) { setDraft(null); return } const closes = level.walls.some(w => project(q, w.a, w.b).d < 2); edit(l => { l.walls.push({ id: uid(), a: draft, b: q, t: 10 }) }, { sync: true }); setDraft(closes ? null : q) } else setDraft(q); return }
     if (tool === 'room') { const q = snap(p); setDraft(q); setCur(q); drag.current = { t: 'rect' }; return }
-    if (tool === 'scale' || tool === 'measure') { const q = tool === 'measure' ? snap(p, draft, true) : p; if (draft && !scale) { setScale([draft, q]); setLen('') } else { setScale(null); setDraft(q) } return }
+    if (tool === 'scale' || tool === 'measure') { const q = tool === 'measure' ? snap(p, draft, true) : p; if (draft && !scale && dist(draft, q) < 8) return; if (draft && !scale) { setScale([draft, q]); setLen('') } else { setScale(null); setDraft(q) } return }
     if (isOpening(tool)) { const h = nearWall(p); if (h) s.put(tool, h.wall.id, h.at); else s.say('Click on a grey wall.'); return }
     if (placing) { const q = spot(p); if (q) placeOn(q.run, q.x); else s.say('Click a wall, or the floor next to it.'); return }
     const h = (e.target as Element).closest('[data-h]')?.getAttribute('data-h')?.split(':'), base = { x: e.clientX, y: e.clientY, p, moved: false }
