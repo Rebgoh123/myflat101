@@ -1,9 +1,11 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as I from 'lucide-react'
-import { panelAt, panels, setLeaf, type Panel } from './carpentry'
+import { bends, heights, join, LEAST, lines, moveLine, moveRow, panelAt, panels, setHeight, setLeaf, setWidth, splitSide, splitUp, widths, type Panel } from './carpentry'
 import { plan, sane, SHUT } from './make'
 import type { Item } from './model'
 import { Step } from './App'
+import { doorsOf, opens, setDoors, type Which } from './opens'
+import { useStore } from './store'
 
 type Up = (f: (i: Item) => void) => void
 /** Which door was clicked on, kept with the choice of the piece. */
@@ -23,27 +25,58 @@ export function Fronts({ it, on, pick }: { it: Item; on?: Panel | null; pick?: (
       {same(p) && <rect className="ring" x={p.x0} y={Y(p.y1)} width={w} height={h} />}
       {pick && !p.tiny && h > 22 * u && <text x={m} y={Y(p.y0 + Math.min(h * .14, 22 * u))} fontSize={Math.min(13 * u, w / 3.7)} strokeWidth={4 * u}>{NAME[p.is]}</text>}</g> })}</>
 }
+/** Every door in the home at once. */
+export function AllDoors() {
+  const { doc, level, edit } = useStore(), [on, show] = useState(false), box = useRef<HTMLDivElement>(null), q = doorsOf(doc!.levels[level]), sum = { all: q.cupboards.all + q.rooms.all, open: q.cupboards.open + q.rooms.open }
+  useEffect(() => { if (!on) return; const off = (e: Event) => { if (e instanceof KeyboardEvent ? e.key === 'Escape' : !box.current?.contains(e.target as Node)) show(false) }; addEventListener('pointerdown', off, true); addEventListener('keydown', off); return () => { removeEventListener('pointerdown', off, true); removeEventListener('keydown', off) } }, [on])
+  if (!sum.all) return null
+  const rows: [string, typeof sum, Which[]][] = [['Every door', sum, ['cupboards', 'rooms']], ['Cupboards and drawers', q.cupboards, ['cupboards']], ['Room doors', q.rooms, ['rooms']]]
+  return <div className="alldoors" ref={box}><button className="dimbtn" aria-expanded={on} onClick={() => show(!on)}><I.DoorOpen size={16} />Doors</button>
+    {on && <div className="doorbox" role="group" aria-label="Open or close doors">{rows.filter(r => r[1].all).map(([n, c, w]) => <div key={n}><span>{n}</span><button aria-label={`Open: ${n}`} aria-pressed={c.open === c.all} onClick={() => edit((_, d) => setDoors(d, level, w, true))}>Open</button><button aria-label={`Close: ${n}`} aria-pressed={!c.open} onClick={() => edit((_, d) => setDoors(d, level, w, false))}>Close</button></div>)}</div>}</div>
+}
+/** The one button a ready-made cupboard needs. */
+export const ReadyDoors = ({ it, up }: { it: Item; up: Up }) => it.kind !== 'made' && opens(it) ? <Opener it={it} up={up} what="its doors" /> : null
 const Opener = ({ it, up, what }: { it: Item; up: Up; what: string }) => <button className="wide" aria-pressed={!!it.ajar} onClick={() => up(i => { if (i.ajar) delete i.ajar; else i.ajar = true })}>{it.ajar ? <I.DoorClosed size={17} /> : <I.DoorOpen size={17} />}{it.ajar ? 'Close ' : 'Open '}{what}</button>
 
+/** Lines between doors that can be dragged, with a dot to hold. */
+function Grips({ it, up, moved }: { it: Item; up: (f: (i: Item) => void) => void; moved: (at?: [number, number]) => void }) {
+  const { begin } = useStore(), u = Math.max(it.w / 300, it.h / 260), Y = (y: number) => it.h - y, P = panels(it)
+  const drag = (row: number | null, at: number) => (e: React.PointerEvent) => {
+    e.preventDefault(); e.stopPropagation(); const el = e.currentTarget as SVGElement, svg = el.ownerSVGElement!, M = svg.getScreenCTM()!.inverse(), pt = (v: PointerEvent | React.PointerEvent) => { const p = new DOMPoint(v.clientX, v.clientY).matrixTransform(M); return row === null ? p.x : it.h - p.y }, s = pt(e), was = structuredClone({ seams: it.seams, span: it.span, rows: it.rows, leaves: it.leaves, doors: it.doors }); let first = true
+    const go = (v: PointerEvent) => { const n = pt(v) - s; if (first) { if (Math.abs(n) < 1.5) return; begin(); moved(); first = false } up(i => { for (const k of Object.keys(was) as (keyof typeof was)[]) if (was[k] === undefined) delete i[k]; else (i as any)[k] = structuredClone(was[k]); if (row === null) moveLine(i, at, Math.round(at + n)); else moveRow(i, row, Math.round(at + n)) }) }
+    const end = () => { removeEventListener('pointermove', go); removeEventListener('pointerup', end); removeEventListener('pointercancel', end) }; addEventListener('pointermove', go); addEventListener('pointerup', end); addEventListener('pointercancel', end)
+  }
+  return <>{lines(it).map((x, i) => { const Q = P.filter(p => Math.abs(p.x1 - x) < .2), y0 = Math.min(...Q.map(p => p.y0)), y1 = Math.max(...Q.map(p => p.y1)); return <g key={'x' + i} className="grip x" onPointerDown={drag(null, x)} aria-label={`Line ${i + 1} between doors`}><line x1={x} x2={x} y1={Y(y1)} y2={Y(y0)} strokeWidth={9 * u} /><circle cx={x} cy={Y(y1 - Math.min(24 * u, (y1 - y0) / 2))} r={5 * u} /></g> })}
+    {it.rows?.map((r, i) => { const p = P.find(p => Math.abs(p.y1 - r.y) < .2 && r.x * it.w > p.x0 && r.x * it.w < p.x1); return p && <g key={'y' + i} className="grip y" onPointerDown={drag(i, r.y)} aria-label={`Level line ${i + 1}`}><line x1={p.x0 + 5 * u} x2={p.x1 - 5 * u} y1={Y(r.y)} y2={Y(r.y)} strokeWidth={9 * u} /><circle cx={(p.x0 + p.x1) / 2} cy={Y(r.y)} r={5 * u} /></g> })}</>
+}
 /** Everything about the doors of a box-up. Click one, then say what it is. */
 export function Doors({ it, up, at, pick }: { it: Item; up: Up; at?: [number, number]; pick: (at?: [number, number]) => void }) {
-  const P = panels(it), on = at ? panelAt(it, ...at) : null, m = Math.max(it.w, it.h) * .01, set = (to: Parameters<typeof setLeaf>[2]) => up(i => setLeaf(i, on!, to)), some = P.some(p => p.is === 'door' || p.is === 'drawer'), loose = P.filter(p => p.curve && !p.tiny && p.is === 'fixed').length > 0, box = useRef<HTMLDivElement>(null), above = !!on && on.is === 'drawer' && on.deck < on.y1 - 1
+  const P = panels(it), on = at ? panelAt(it, ...at) : null, m = Math.max(it.w, it.h) * .01, set = (to: Parameters<typeof setLeaf>[2]) => up(i => setLeaf(i, on!, to)), some = P.some(p => p.is === 'door' || p.is === 'drawer'), loose = P.filter(p => p.curve && !p.tiny && p.is === 'fixed').length > 0, box = useRef<HTMLDivElement>(null), above = !!on && on.is === 'drawer' && on.deck < on.y1 - 1, wide = on && widths(it, on), tall = on && heights(it, on), edit = useStore(s => s.edit), curved = bends(it)[0] + bends(it)[1], holes = !!it.cuts?.length, count = !holes || it.seams?.length ? lines(it).length + 1 : it.doors ?? Math.max(1, Math.round(it.w / 50))
+  /** Back to doors of one size. The curved end is not counted as one. */
+  const even = (n: number) => { pick(); up(i => { delete i.seams; delete i.span; delete i.rows; i.doors = holes ? n : Math.max(1, Math.round(n * i.w / Math.max(1, i.w - curved))); i.leaves = i.leaves?.map(({ hinge, ...l }) => l) }) }
+  /** Changes sizes, then keeps hold of the same door. */
+  const size = (f: (i: Item) => void, same: (q: Panel) => number) => { const c = structuredClone(it); f(c); up(i => { for (const k of ['seams', 'span', 'rows', 'leaves', 'doors'] as const) if (c[k] === undefined) delete i[k]; else (i as any)[k] = c[k] }); const q = panels(c).filter(q => !q.tiny).sort((a, b) => same(a) - same(b))[0]; pick(q && [(q.x0 + q.x1) / 2, (q.y0 + q.y1) / 2]) }
+  const by = (q: Panel) => Math.min(Math.abs(q.x0 - on!.x0), Math.abs(q.x1 - on!.x1)) + Math.min(Math.abs(q.y0 - on!.y0), Math.abs(q.y1 - on!.y1)) + (Math.abs(q.x0 - on!.x0) + Math.abs(q.x1 - on!.x1) + Math.abs(q.y0 - on!.y0) + Math.abs(q.y1 - on!.y1)) / 1e4
   // The choices come into view when a door is clicked in the 3D view.
   useEffect(() => { box.current?.scrollIntoView({ block: 'nearest' }) }, [at?.join()])
-  return <><h3>What opens</h3><p className="note">{on ? 'Now choose what this part is.' : `Click any part, here or in the 3D view, to change it.${loose ? ' The curved end can open too.' : ''}`}</p>
-    <svg className="doorset" viewBox={`${-m} ${-m} ${it.w + m * 2} ${it.h + m * 2}`} role="group" aria-label="The front of this cupboard">{<Fronts it={it} on={on} pick={pick} />}</svg>
+  return <><h3>What opens</h3><p className="note">{on ? 'Now choose what this part is.' : `Click a door, here or in 3D, to change it. Drag a dot to make a door bigger.${loose ? ' The curved end can open too.' : ''}`}</p>
+    <svg className="doorset" viewBox={`${-m} ${-m} ${it.w + m * 2} ${it.h + m * 2}`} role="group" aria-label="The front of this cupboard"><Fronts it={it} on={on} pick={pick} /><Grips it={it} moved={pick} up={f => edit(l => f(l.items.find(i => i.id === it.id)!), { live: true })} /></svg>
     {on && <div className="leafset" ref={box}><h3>{on.curve ? 'The curved end' : 'This part'}, {Math.round(on.x1 - on.x0)} cm wide</h3>
       <div className="cards2">{([['door', 'Door', <I.DoorClosed size={20} />], ['drawer', 'Drawers', <I.Archive size={20} />], ['open', 'Open shelves', <I.Rows3 size={20} />], ['fixed', 'Fixed panel', <I.Square size={20} />]] as const).filter(([k]) => !(on.curve && k === 'drawer')).map(([k, n, i]) => <button key={k} aria-pressed={on.is === k} onClick={() => set({ is: k })}>{i}<span>{n}</span></button>)}</div>
       {on.is === 'fixed' && <p className="note">Does not open.</p>}
       {on.is === 'drawer' && <Step id="lf-n" label="Drawers" unit="" by={1} v={on.n} min={1} max={8} on={n => set({ n: Math.round(n) })} />}{above && <p className="note">The space above the drawers gets a door.</p>}
       {(on.is === 'door' || above) && <><div className="num"><span>{it.plain ? 'It opens from the' : 'Handle on the'}</span><div className="row two"><button aria-pressed={on.hinge === 'right'} onClick={() => set({ hinge: 'right' })}>Left</button><button aria-pressed={on.hinge === 'left'} onClick={() => set({ hinge: 'left' })}>Right</button></div></div>
         {!on.curve && on.y1 - on.y0 > 80 && it.d > 32 && <div className="num"><span>Inside</span><div className="row two"><button aria-pressed={!on.rail} onClick={() => up(i => { setLeaf(i, on, { rail: false }); i.ajar = true })}>Shelves</button><button aria-pressed={on.rail} onClick={() => up(i => { setLeaf(i, on, { rail: true }); i.ajar = true })}>Hanging rail</button></div></div>}</>}
+      {(wide || tall) && <h3>Its size</h3>}{wide && wide.max > LEAST + 1 && <Step id="lf-w" label="Width" by={5} v={on.x1 - on.x0} min={LEAST} max={Math.round(wide.max)} on={n => size(i => setWidth(i, on, n), by)} />}{tall && <Step id="lf-h" label="Height" by={5} v={on.y1 - on.y0} min={LEAST} max={Math.round(tall.max)} on={n => size(i => setHeight(i, on, n), by)} />}
+      {!on.curve && <div className="row two"><button disabled={on.x1 - on.x0 < LEAST * 2 + 1} onClick={() => size(i => splitSide(i, on), by)}><I.Columns2 size={17} />Split in two</button><button disabled={on.y1 - on.y0 < LEAST * 3} onClick={() => size(i => splitUp(i, on), q => by(q) + (q.y0 > on.y0 + 1 ? 1 : 0))}><I.Rows2 size={17} />Top and bottom</button></div>}
+      {(wide || tall) && <div className={wide && tall ? 'row two' : 'row one'}>{wide && <button onClick={() => size(i => join(i, on, 'side'), by)}><I.TableCellsMerge size={17} />{tall ? 'Join ' : 'Join with the door on the '}{wide.right ? 'right' : 'left'}</button>}{tall && <button onClick={() => size(i => join(i, on, 'up'), by)}><I.TableCellsMerge size={17} />Join {tall.up ? 'above' : 'below'}</button>}</div>}
       <button className="wide" onClick={() => pick()}>Done with this part</button></div>}
     {some && <Opener it={it} up={up} what="everything" />}
     {some && <><h3>Handles</h3><div className="chips">{([['bar', 'Bars'], ['knob', 'Knobs'], ['none', 'None']] as const).map(([k, n]) => <button key={k} aria-pressed={(it.plain ? 'none' : it.pull ?? 'bar') === k} onClick={() => up(i => { delete i.plain; delete i.pull; if (k === 'none') i.plain = true; if (k === 'knob') i.pull = 'knob' })}>{n}</button>)}</div>
       {it.plain ? <p className="note">Push a door to open it.</p> : <div className="woods">{METALS.map(([n, c]) => <button key={c} aria-pressed={it.color2 === c} onClick={() => up(i => { i.color2 = c })}><i style={{ background: c }} /><span>{n}</span></button>)}</div>}</>}
-    {!it.seams?.length && <Step id="bx-n" label="Doors across" unit="" by={1} v={it.doors ?? Math.max(1, Math.round(it.w / 50))} min={1} max={Math.max(1, Math.floor(it.w / 20))} on={n => { pick(); up(i => { i.doors = Math.round(n) }) }} />}
-    <details><summary>Door sizes</summary><button className="wide" aria-pressed={!!it.seams?.length} onClick={() => up(i => { if (i.seams?.length) delete i.seams; else { const n = i.doors ?? Math.max(1, Math.round(i.w / 50)); i.seams = Array.from({ length: Math.max(1, n - 1) }, (_, k) => Math.round(i.w * (k + 1) / Math.max(2, n))) } })}>Different door widths</button>{it.seams?.map((v, k, A) => <Step key={k} id={`bx-s${k}`} label={`Door ${k + 1} ends at`} v={v} min={(A[k - 1] ?? 0) + 15} max={(A[k + 1] ?? it.w) - 15} on={n => up(i => { i.seams![k] = n })} />)}<Step id="bx-t" label="Separate row on top, 0 for none" by={5} v={it.top ?? 0} min={0} max={Math.max(0, it.h - 60)} on={n => up(i => { if (n < 10) delete i.top; else i.top = n })} /></details></>
+    <Step id="bx-n" label="Doors across" unit="" by={1} v={count} min={1} max={Math.max(1, Math.floor((it.w - curved) / 20))} on={n => even(Math.round(n))} />
+    {!!(it.seams?.length || it.rows?.length) && <button className="wide" onClick={() => even(count)}><I.Equal size={17} />Make all doors the same size</button>}
+    <Step id="bx-t" label="Separate row along the top, 0 for none" by={5} v={it.top ?? 0} min={0} max={Math.max(0, it.h - 60)} on={n => up(i => { if (n < 10) delete i.top; else i.top = n })} /></>
 }
 /** The quick choices for furniture made of sections; the rest is in its design. */
 export function OwnDoors({ it, up }: { it: Item; up: Up }) {

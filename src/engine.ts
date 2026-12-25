@@ -170,7 +170,7 @@ export class Engine {
       const fr = roleMat('wood', o.color ?? pal.door), d = t + .02
       for (const s of [-1, 1]) add(fr, .035, h, d, x + s * (w / 2 - .0175), y + h / 2, 0); add(fr, w, .035, d, x, y + h - .0175, 0)
       const P = new THREE.Group(), hs = o.hinge ? 1 : -1, fs = o.flip ? -1 : 1, lw = w - .076
-      P.position.set(x + hs * (w / 2 - .037), y, fs * (t / 2 - (o.shut ? .03 : .01))); P.rotation.y = o.shut ? 0 : hs * fs * 1.36
+      P.position.set(x + hs * (w / 2 - .037), y, fs * (t / 2 - (o.shut || o.closed ? .03 : .01))); P.rotation.y = o.shut || o.closed ? 0 : hs * fs * 1.36
       add(fr, lw, h - .045, .038, -hs * lw / 2, (h - .035) / 2, 0, P); const me = plain(pal.metal, .3, .9)
       for (const s of [-1, 1]) { add(me, .11, .014, .014, -hs * (lw - .1), 1, s * .05, P); add(me, .014, .014, .04, -hs * (lw - .05), 1, s * .03, P) }
       G.add(P); return
