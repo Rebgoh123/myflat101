@@ -1,0 +1,139 @@
+import { create } from 'zustand'
+import { ensure, unpackDoc } from './pieces'
+import { produce, setAutoFreeze } from 'immer'
+import { analyse, clamp, corners, dist, emptyLevel, extent, faceAt, inside, OPENING, overlap, project, roomFloor, syncRooms, uid, type Doc, type Item, type Level, type OpeningKind, type Pt, type Rect } from './model'
+import { isOuter, fit, hack, join, joinAll, merge, settleAll, shape, split, straighten, untangle, widen } from './walls'
+import { STYLES } from './styles'
+import { DEF, nameOf } from './catalog'
+import { followFaces, type Run } from './faces'
+import { onWall, openWall, stick } from './carpentry'
+import { furnishRoom } from './furnish'
+setAutoFreeze(false)
+/** `at` is where along a wall it was clicked, in cm. */
+export type Sel = { type: 'wall' | 'opening' | 'item' | 'room' | 'underlay'; id: string; at?: number; /** Which face of the wall was clicked, and whether its paint and finishes are open. */ side?: number; design?: boolean } | null
+export type Preview = { wall: string; at: number; w: number; kind: OpeningKind | 'hack' } | null
+export const ADDED: Record<OpeningKind, string> = { door: 'Door', sliding: 'Sliding doors', gap: 'Open doorway', half: 'Half wall', window: 'Window' }
+export type Tool = 'select' | 'room' | 'wall' | 'door' | 'window' | 'sliding' | 'gap' | 'half' | 'scale' | 'measure'
+export type View = 'plan' | 'split' | '3d' | 'walk'
+type S = {
+  doc: Doc | null; level: number; past: Doc[]; future: Doc[]; sel: Sel; tool: Tool; view: View; panel: 'do' | 'plan' | 'furniture' | 'style' | 'rooms' | null
+  hour: number; sunDir: number; cutaway: boolean; saved: boolean; toast: string; oops: boolean; preview: Preview; /** The one room on show, or null for the whole home. */ focus: string | null; /** One-room view without walls. */ bare: boolean; dims: boolean; notes: Record<string, string[]>
+  set(p: Partial<S>): void; open(d: Doc): void; close(): void; edit(f: (l: Level, d: Doc) => void, o?: { live?: boolean; sync?: boolean }): void; begin(): void; undo(): void; redo(): void; say(t: string, undo?: boolean): void; put(kind: OpeningKind, wall: string, at: number): void; tidy(): void; divide(room: string): void; unite(line: string): void; patch(room: string): void; boxUp(opening: string): void
+  addItem(kind: string, p?: Pt, like?: Partial<Item>): void; /** Builds carpentry on a wall, fitted between its corners and doors. */ boxOn(run: Run, x: number, like?: Partial<Item>): boolean; remove(): void; duplicate(): void; furnish(ids: string[]): void
+}
+let hush = 0
+/** Loose pieces standing on `on`: a lamp on a bedside table, a tray on a coffee table. */
+const riders = (items: Item[], on: Item) => items.filter(i => { const d = DEF[i.kind]; if (i === on || i.lock || d.mount || d.lamp === 1 || i.elev < 20 || Math.abs(i.elev - on.elev - on.h) > 3) return false; const a = (on.rot * Math.PI) / 180, x = i.x - on.x, y = i.y - on.y; return Math.abs(x * Math.cos(a) + y * Math.sin(a)) < on.w / 2 && Math.abs(y * Math.cos(a) - x * Math.sin(a)) < on.d / 2 })
+/** When a piece moves or turns, whatever stands on it goes along. */
+const carry = (was: Item[], now: Item[]) => { if (was === now) return; const old = new Map(was.map(i => [i.id, i])), moved = now.filter(i => { const o = old.get(i.id); return o && (o.x !== i.x || o.y !== i.y || o.rot !== i.rot) }), ids = new Set(moved.map(i => i.id)); for (const m of moved) { const o = old.get(m.id)!, a = ((m.rot - o.rot) * Math.PI) / 180; for (const r of riders(was, o)) { const t = now.find(i => i.id === r.id); if (!t || ids.has(t.id)) continue; const x = r.x - o.x, y = r.y - o.y; t.x = m.x + x * Math.cos(a) - y * Math.sin(a); t.y = m.y + x * Math.sin(a) + y * Math.cos(a); t.rot = (((r.rot + m.rot - o.rot) % 360) + 360) % 360 } } }
+/** Walls that continue one another always meet as one flat face. */
+const square = (d: Doc): Doc => { const c = JSON.parse(JSON.stringify(d)) as Doc; for (const l of c.levels) straighten(l); return c }
+/** Undo keeps a piece of furniture selected while it still exists, so its choices stay on screen. */
+const still = <T extends { type: string; id: string } | null>(d: Doc, n: number, sel: T): T | null => sel?.type === 'item' && d.levels[n].items.some(i => i.id === sel.id) || sel?.type === 'wall' && (sel as { design?: boolean }).design && d.levels[n].walls.some(w => w.id === sel.id) ? sel : null
+export const useStore = create<S>((set, get) => ({
+  doc: null, level: 0, past: [], future: [], sel: null, tool: 'select', view: 'split', panel: 'plan', hour: 15, sunDir: 215, cutaway: true, saved: true, toast: '', oops: false, preview: null, focus: null, bare: false, dims: false, notes: {},
+  set: p => set(p),
+  open: d => { const doc = ensure(square(d)); set({ doc, level: 0, past: [], future: [], sel: null, preview: null, focus: null, tool: 'select', saved: true, notes: {}, view: doc.levels[0].walls.length ? '3d' : 'plan', panel: doc.levels[0].walls.length ? 'do' : 'plan' }) },
+  close: () => set({ doc: null, sel: null }),
+  begin: () => { const { doc, past } = get(); if (doc) set({ past: [...past.slice(-79), doc], future: [] }) },
+  edit: (f, o = {}) => { const { doc, level } = get(); if (!doc) return; if (!o.live) get().begin(); let next = produce(doc, d => { const was = doc.levels[level].items; f(d.levels[level], d); if (d.levels[level].items.length === was.length) carry(was, d.levels[level].items); if (!o.live && d.levels[level].walls !== doc.levels[level].walls) { straighten(d.levels[level]); settleAll(d.levels[level]) } if (o.sync) syncRooms(d.levels[level]); d.updated = Date.now() }); const l = next.levels[level]; if (l?.faces?.length && (l.walls !== doc.levels[level].walls || l.rooms !== doc.levels[level].rooms)) next = produce(next, d => followFaces(d.levels[level])); set({ doc: next, saved: false }) },
+  undo: () => { const { past, doc, future, level } = get(); if (past.length && doc) { const p = past[past.length - 1]; set({ doc: p, past: past.slice(0, -1), future: [doc, ...future], sel: still(p, Math.min(level, p.levels.length - 1), get().sel), saved: false, level: Math.min(level, p.levels.length - 1) }) } },
+  redo: () => { const { past, doc, future, level } = get(); if (future.length && doc) set({ doc: future[0], past: [...past, doc], future: future.slice(1), sel: still(future[0], Math.min(level, future[0].levels.length - 1), get().sel), saved: false, level: Math.min(level, future[0].levels.length - 1) }) },
+  say: (t, undo = false) => { set({ toast: t, oops: undo }); clearTimeout(hush); hush = window.setTimeout(() => set({ toast: '' }), undo ? 8000 : 5200) },
+  /** Puts something in a wall, always fitted into free space. Clicking an existing opening swaps it instead. */
+  put: (kind, wall, at) => {
+    const { doc, level, say, edit } = get(); if (!doc) return; const L = doc.levels[level], w = L.walls.find(w => w.id === wall); if (!w) return
+    if (w.fixed) { say('That wall holds up the building, so it cannot be cut. Choose a thinner wall inside the flat.'); return }
+    // Drawing the floor plan may put doors and windows anywhere. Designing may not touch the outside of the building.
+    const rimmed = (t: number) => get().panel !== 'plan' && isOuter(L, analyse(L), wall, t); if (rimmed(at)) { say(OUTSIDE); return }
+    const on = L.openings.find(o => o.wall === wall && Math.abs(o.at - at) < o.w / 2)
+    if (on) { if (on.kind === kind) { set({ sel: { type: 'opening', id: on.id }, tool: 'select', preview: null }); return } edit(l => { const o = l.openings.find(o => o.id === on.id)!; shape(l, o, kind); widen(l, o, Math.max(o.w, OPENING[kind].w)); join(l, o.id) }); set({ sel: { type: 'opening', id: on.id }, tool: 'select', preview: null }); say(`Changed to ${ADDED[kind].toLowerCase()}.`, true); return }
+    const f = fit(L, wall, at, kind); if (!f) { say(`There is not enough free wall here for ${kind === 'sliding' ? 'sliding doors' : kind === 'gap' ? 'an open doorway' : 'a ' + ADDED[kind].toLowerCase()}. Try another part of the wall.`); return }
+    if (rimmed(f.at)) { say(OUTSIDE); return }
+    const id = uid(); edit(l => { const o = { id, wall, ...f, kind, h: 0, sill: 0 }; shape(l, o, kind); l.openings.push(o); join(l, id) }); set({ sel: { type: 'opening', id }, tool: 'select', preview: null }); say(`${ADDED[kind]} added.`, true)
+  },
+  tidy: () => { get().edit(l => { untangle(l); joinAll(l); straighten(l) }); set({ sel: null }); get().say('Fixed.', true) },
+  /** One room becomes two areas, with no wall between them. */
+  divide: id => {
+    const { doc, level, say, edit } = get(); if (!doc) return; const L = doc.levels[level], old = analyse(L).faces.find(f => f.room?.id === id), was = old?.room; if (!old || !was) return
+    const T = JSON.parse(JSON.stringify(L)) as Level, line = split(T, old); if (!line) { say('This room is too small to split into two areas.'); return }
+    edit(l => { l.walls = T.walls; const g = analyse({ walls: T.walls, rooms: [] }), two = g.faces.filter(f => inside(f.label, old.poly)), living = was.type === 'living' || was.type === 'dining'
+      const score = (f: (typeof two)[number]) => L.items.reduce((s, i) => s + (inside(i, f.poly) ? /sofa|^tv|coffee/.test(i.kind) ? 3 : /table$|tableR|tableS|^chair/.test(i.kind) ? -2 : 0 : 0), 0) + L.openings.filter(o => { const w = L.walls.find(w => w.id === o.wall); if (o.kind !== 'window' || !w) return false; const n = dist(w.a, w.b), p = { x: w.a.x + ((w.b.x - w.a.x) * o.at) / n, y: w.a.y + ((w.b.y - w.a.y) * o.at) / n }; return f.poly.some((a, i) => project(p, a, f.poly[(i + 1) % f.poly.length]).d < 3) }).length
+      two.sort((a, b) => living ? score(b) - score(a) : b.area - a.area); const { x: _x, y: _y, ...rest } = was
+      const add = two.map((f, i) => ({ ...rest, id: i ? uid() : was.id, x: f.label.x, y: f.label.y, ...(living ? i ? { name: 'Dining', type: 'dining' as const } : { name: 'Living', type: 'living' as const } : i ? { name: was.name + ', second area' } : {}) })); l.rooms = l.rooms.filter(r => r.id !== id).concat(add) }, { sync: true })
+    set({ sel: { type: 'wall', id: line }, focus: null, preview: null }); say(was.type === 'living' ? 'Split into Living and Dining. No wall was added.' : 'Split into two areas. No wall was added.', true)
+  },
+  unite: id => {
+    const { doc, level, edit, say, set: put } = get(); if (!doc) return; const g = analyse(doc.levels[level]), w = doc.levels[level].walls.find(w => w.id === id); if (!w) return
+    const m = { x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 }, n = dist(w.a, w.b) || 1, u = { x: (-(w.b.y - w.a.y) / n) * 6, y: ((w.b.x - w.a.x) / n) * 6 }, R = [1, -1].map(k => faceAt(g, { x: m.x + u.x * k, y: m.y + u.y * k })?.room).filter(r => !!r), keep = R.find(r => r!.type === 'living') ?? R.find(r => !r!.name.endsWith(', second area')) ?? R[0], gone = R.find(r => r !== keep)
+    edit(l => { merge(l, id); if (keep && gone) { l.rooms = l.rooms.filter(r => r.id !== gone.id); if (keep.name === 'Living' && gone.name === 'Dining') l.rooms.find(r => r.id === keep.id)!.name = 'Living and dining' } }, { sync: true }); put({ sel: null, focus: null }); say('One room again.', true)
+  },
+  /** Custom carpentry over a door or opening, floor to ceiling, fitted between whatever is on either side. */
+  boxUp: id => {
+    const { doc, level, edit, say } = get(); if (!doc) return; const L = doc.levels[level], o = L.openings.find(o => o.id === id), w = o && L.walls.find(w => w.id === o.wall); if (!o || !w) return
+    const g = analyse(L), n = dist(w.a, w.b) || 1, u = { x: (w.b.x - w.a.x) / n, y: (w.b.y - w.a.y) / n }, p = { x: w.a.x + u.x * o.at, y: w.a.y + u.y * o.at }, had = L.items.find(i => i.kind === 'boxup' && dist(i, p) < w.t / 2 + i.d / 2 + 12); if (had) { set({ sel: { type: 'item', id: had.id } }); return }
+    const S = [1, -1].map(k => { const v = { x: -u.y * k, y: u.x * k }; return { v, f: faceAt(g, { x: p.x + v.x * (w.t / 2 + 8), y: p.y + v.y * (w.t / 2 + 8) }) } }).filter(q => q.f).sort((a, b) => b.f!.area - a.f!.area)[0]; if (!S) { say('There is no room in front of this to build in.'); return }
+    const real = g.edges.filter(e => !e.wall.open && e.wall.id !== w.id), hits = (r: Rect) => corners(r, -1).some(c => !inside(c, S.f!.poly)) || real.some(e => overlap(r, { x: (e.a.x + e.b.x) / 2, y: (e.a.y + e.b.y) / 2, w: dist(e.a, e.b), d: e.wall.t, rot: (Math.atan2(e.b.y - e.a.y, e.b.x - e.a.x) * 180) / Math.PI }))
+    const rot = (Math.round((Math.atan2(-S.v.x, S.v.y) * 180) / Math.PI) + 360) % 360, at = (a: number, b: number, d: number): Rect => { const m = (b - a) / 2; return { x: p.x + u.x * m + S.v.x * (w.t / 2 + d / 2 + .3), y: p.y + u.y * m + S.v.y * (w.t / 2 + d / 2 + .3), w: a + b, d, rot } }
+    // As deep as useful storage if there is space, otherwise a slim panel. Each side reaches past the frame as far as it can.
+    let best: Rect | null = null; for (const d of [40, 25, 10]) { const h = o.w / 2; if (hits(at(h, h, d))) continue; let a = h, b = h; for (let k = 0; k < 10; k++) { if (!hits(at(a + 2, b, d))) a += 2; if (!hits(at(a, b + 2, d))) b += 2 } best = at(a, b, d); break }
+    if (!best) { say('There is not enough space in front of this to build in.'); return }
+    const it: Item = { id: uid(), kind: 'boxup', ...best, h: L.height, elev: 0, front: o.kind === 'door' ? 'doors' : 'panel' }, room = L.items.filter(i => !i.lock && !DEF[i.kind].flat && DEF[i.kind].lamp !== 1 && overlap(i, best!)).map(i => i.id)
+    edit(l => { if (o.kind === 'door') l.openings.find(q => q.id === id)!.shut = true; l.items = l.items.filter(i => !room.includes(i.id)); l.items.push(it) }); set({ sel: { type: 'item', id: it.id }, preview: null }); say(room.length ? 'Boxed up. Furniture standing there was taken away.' : 'Boxed up.', true)
+  },
+  /** Lays a different floor on part of a room. */
+  patch: id => {
+    const { doc, level, edit } = get(); if (!doc) return; const g = analyse(doc.levels[level]), f = g.faces.find(f => f.room?.id === id); if (!f) return
+    const e = extent(f.poly), wood = ['vinyl', 'wood', 'herringbone'].includes(roomFloor(doc, f.room).kind), side = (n: number) => Math.max(80, Math.min(240, Math.round((n * .5) / 10) * 10)), it: Item = { id: uid(), kind: 'patch', x: f.label.x, y: f.label.y, rot: 0, w: side(e.x1 - e.x0), d: side(e.y1 - e.y0), h: .6, elev: 0, floor: wood ? 'polished' : 'vinyl', color: wood ? '#f0eeea' : '#d2b48e' }
+    edit(l => { l.items.push(it) }); set({ sel: { type: 'item', id: it.id }, tool: 'select' })
+  },
+  addItem: (kind, p, like) => {
+    const { doc, level, sel } = get(); if (!doc) return; const L = doc.levels[level], g = analyse(L), d = DEF[kind]
+    const only = g.faces.find(f => f.room && f.room.id === get().focus), f = only ? only : sel?.type === 'room' ? g.faces.find(f => f.room?.id === sel.id) : sel?.type === 'item' ? faceAt(g, L.items.find(i => i.id === sel.id) ?? { x: 0, y: 0 }) : [...g.faces].sort((a, b) => b.area - a.area)[0]
+    const q = p ?? f?.label ?? { x: 300, y: 300 }, it: Item = { id: uid(), kind, x: q.x, y: q.y, rot: 0, w: d.w, d: d.d, h: Math.min(d.h, L.height - (d.lamp === 1 ? 0 : d.elev ?? 0)), elev: d.lamp === 1 ? L.height - d.h : d.elev ?? 0 }
+    if (like) { Object.assign(it, like); it.h = Math.min(it.h, L.height - (d.lamp === 1 ? 0 : it.elev)); if (d.lamp === 1) it.elev = L.height - it.h }
+    if (kind === 'boxup') { it.front ??= 'doors'; it.w = like?.w ?? 160; const v = p ? stick(L, g, it, p) : openWall(L, g, q, it.w, it.d); if (v) Object.assign(it, v) }
+    get().edit(l => { l.items.push(it) }); set({ sel: { type: 'item', id: it.id }, tool: 'select' })
+  },
+  boxOn: (run, x, like) => {
+    const { doc, level, edit, say } = get(); if (!doc) return false; const L = doc.levels[level], it: Item = { id: uid(), kind: 'boxup', d: 40, h: L.height, elev: 0, ...(like ?? { front: 'doors' }), ...onWall(L, analyse(L), run, x, like?.w ?? 200, like?.d ?? 40) }, w = it.w
+    if (like && w < 40) { say('That bit of wall is too narrow. Click a longer one.'); return false }
+    // Loose furniture standing where the carpentry goes makes way for it.
+    const gone = like ? L.items.filter(i => !i.lock && (!['boxup', 'made', 'builtin'].includes(i.kind) || Math.abs((((i.rot - it.rot) % 360) + 540) % 360 - 180) < 5) && !DEF[i.kind].flat && DEF[i.kind].lamp !== 1 && i.elev < it.h && i.kind !== 'curtain' && i.kind !== 'blind' && overlap(i, it, -2)) : []
+    edit(l => { l.items = l.items.filter(i => !gone.some(g => g.id === i.id)); l.items.push(it) }); set({ sel: { type: 'item', id: it.id }, tool: 'select', preview: null }); say(gone.length ? `Built. Taken away to make room: ${[...new Set(gone.map(g => nameOf(g).toLowerCase()))].join(', ')}.` : 'Built on this wall. Shape it on the left.', true); return true
+  },
+  remove: () => {
+    const { sel } = get(); if (!sel) return; if (sel.type === 'room') return
+    const w = sel.type === 'wall' && get().doc!.levels[get().level].walls.find(w => w.id === sel.id)
+    if (w && w.open) { get().unite(w.id); return }
+    if (w && w.fixed) { get().say('This wall is structural, so it cannot be removed. If that is wrong, choose “The plan was read wrongly” first.'); return }
+    if (get().panel !== 'plan' && (w || sel.type === 'opening')) { const L = get().doc!.levels[get().level], o = sel.type === 'opening' ? L.openings.find(o => o.id === sel.id) : undefined, g = analyse(L); if (w ? isOuter(L, g, w.id, sel.type === 'wall' ? sel.at : undefined) : o && isOuter(L, g, o.wall, o.at)) { get().say(OUTSIDE); return } }
+    if (sel.type === 'item' && get().doc!.levels[get().level].items.find(i => i.id === sel.id)?.lock) { get().say('This piece is fixed in place. Untick “Fixed in place” to remove it.'); return }
+    get().edit(l => { if (sel.type === 'item') { const it = l.items.find(i => i.id === sel.id), on = it ? new Set(riders(l.items, it).map(i => i.id)) : new Set(); l.items = l.items.filter(i => i.id !== sel.id && !on.has(i.id)) } if (sel.type === 'opening') l.openings = l.openings.filter(i => i.id !== sel.id); if (sel.type === 'wall') sel.at === undefined ? l.walls = l.walls.filter(i => i.id !== sel.id) : hack(l, sel.id, sel.at); if (sel.type === 'underlay') delete l.underlay }, { sync: sel.type === 'wall' })
+    set({ sel: null, preview: null }); get().say(sel.type === 'wall' ? 'Wall removed.' : sel.type === 'opening' ? 'Removed. The wall is closed up again.' : 'Removed.', true)
+  },
+  duplicate: () => { const { sel, doc, level } = get(); if (sel?.type !== 'item') return; const it = doc!.levels[level].items.find(i => i.id === sel.id)!, c = { ...it, lock: undefined, id: uid(), x: it.x + 25, y: it.y + 25 }; if (it.kind === 'boxup' && !it.loose) { const L = doc!.levels[level], a = (it.rot * Math.PI) / 180, g = analyse(L); Object.assign(c, [1, -1].map(k => stick(L, g, { ...c, x: it.x, y: it.y }, { x: it.x + Math.cos(a) * it.w * k, y: it.y + Math.sin(a) * it.w * k })).sort((p, q) => dist(q, it) - dist(p, it))[0]) } get().edit(l => { l.items.push(c) }); set({ sel: { type: 'item', id: c.id } }) },
+  furnish: ids => {
+    const { doc, level } = get(); if (!doc) return; const L = doc.levels[level], g = analyse(L), notes = { ...get().notes }, add: Item[] = []; const faces = g.faces.filter(f => f.room && ids.includes(f.room.id))
+    for (const f of faces) { const r = furnishRoom(L, f, L.items.filter(i => (i.lock || i.kind === 'boxup' || i.kind === 'made') && f === faceAt(g, i))); add.push(...r.items); notes[f.room!.id] = r.missed }
+    get().edit(l => { l.items = l.items.filter(i => i.lock || i.kind === 'patch' || i.kind === 'boxup' || i.kind === 'made' || !faces.some(f => f === faceAt(g, i))).concat(add) }); set({ notes, sel: null })
+    const m = faces.flatMap(f => notes[f.room!.id].map(k => `${k} (${f.room!.name})`)); get().say(m.length ? `Furnished. Did not fit: ${m.join(', ')}.` : faces.length > 1 ? 'Rooms furnished.' : 'Room furnished.')
+  },
+}))
+const OUTSIDE = 'That is an outside wall of the building, so it stays. Walls between your rooms can be changed.'
+export const newDoc = (name: string): Doc => ({ v: 1, id: uid(), name, updated: Date.now(), style: STYLES[0], myStyles: [], levels: [emptyLevel('Level 1')] })
+
+// ---------- storage: everything stays in this browser
+const db = () => new Promise<IDBDatabase>((ok, no) => { const r = indexedDB.open('myflat101', 1); r.onupgradeneeded = () => r.result.createObjectStore('docs', { keyPath: 'id' }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) })
+const run = async <T>(m: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>) => { const d = await db(); return new Promise<T>((ok, no) => { const r = f(d.transaction('docs', m).objectStore('docs')); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) }) }
+export const listDocs = () => run<Doc[]>('readonly', s => s.getAll()).then(l => l.map(ensure).sort((a, b) => b.updated - a.updated))
+export const saveDoc = (d: Doc) => run('readwrite', s => s.put(JSON.parse(JSON.stringify(d))))
+export const deleteDoc = (id: string) => run('readwrite', s => s.delete(id))
+let timer = 0
+useStore.subscribe((s, p) => { if (s.doc && s.doc !== p.doc && !s.saved) { clearTimeout(timer); timer = window.setTimeout(() => { const d = useStore.getState().doc; if (d) saveDoc(d).then(() => { if (useStore.getState().doc === d) useStore.setState({ saved: true }) }).catch(() => s.say('This browser could not save. Use Share, then Project file.')) }, 500) } })
+/** Save now, for the Save button and ⌘S. Changes are also kept by themselves half a second after they are made. */
+export async function saveNow() { const { doc, say } = useStore.getState(); if (!doc) return; clearTimeout(timer); try { await saveDoc(doc); if (useStore.getState().doc === doc) useStore.setState({ saved: true }); say('Saved in this browser. To keep a copy, use Share.') } catch { say('This browser could not save. Use Share, then Project file.') } }
+addEventListener('pagehide', () => { const { doc, saved } = useStore.getState(); if (doc && !saved) saveDoc(doc).catch(() => {}) })
+export function readDoc(t: string): Doc { const d = JSON.parse(t); if (d?.v !== 1 || !Array.isArray(d.levels) || !d.levels.length || !d.style) throw new Error('Not a Myflat101 project file'); return unpackDoc(d) }
+
+if (import.meta.env?.DEV) Object.assign(window, { S: useStore, readDoc })
