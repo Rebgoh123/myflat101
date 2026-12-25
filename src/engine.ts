@@ -242,7 +242,7 @@ export class Engine {
       b.position.copy(e.g.position); b.position.y += h / 200; b.rotation.copy(e.g.rotation); b.renderOrder = 9; this.outline.add(b)
       // The door being changed gets a frame of its own.
       const q = this.leaf && e.it.kind === 'boxup' && e.it.front === 'doors' && panelAt(e.it, ...this.leaf)
-      if (q) { const g = new THREE.Group(), k = .018, z = d / 200 + .012, X = [q.x0, q.x1].map(x => (x - w / 2) / 100), Y = [q.y0, q.y1].map(y => y / 100), bar = (x: number, y: number, a: number, c: number, zz = z) => { const o = new THREE.Mesh(new THREE.BoxGeometry(a, c, .004), new THREE.MeshBasicMaterial({ color: '#c2410c', depthTest: false })); o.position.set(x, y, zz); o.renderOrder = 10; g.add(o) }, deep = q.curve ? d / 200 - bends(e.it)[q.curve < 0 ? 0 : 1] / 100 : z, zs = [q.curve < 0 ? deep : z, q.curve > 0 ? deep : z]
+      if (q) { const g = new THREE.Group(), k = .018, z = d / 200 + .012, X = [q.x0, q.x1].map(x => (x - w / 2) / 100), Y = [q.y0, q.y1].map(y => y / 100), bar = (x: number, y: number, a: number, c: number, zz = z) => { const o = new THREE.Mesh(new THREE.BoxGeometry(a, c, .004), new THREE.MeshBasicMaterial({ color: '#c2410c', depthTest: false })); o.position.set(x, y, zz); o.renderOrder = 10; g.add(o) }, deep = q.curve ? d / 200 - Math.min(d, bends(e.it)[q.curve < 0 ? 0 : 1]) / 100 : z, zs = [q.curve < 0 ? deep : z, q.curve > 0 ? deep : z]
         X.forEach((x, i) => bar(x, (Y[0] + Y[1]) / 2, k, Y[1] - Y[0], zs[i])); if (!q.curve) for (const y of Y) bar((X[0] + X[1]) / 2, y, X[1] - X[0], k); g.position.copy(e.g.position); g.rotation.copy(e.g.rotation); this.outline.add(g) }
     } this.wake()
   }
