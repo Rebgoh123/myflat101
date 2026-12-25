@@ -169,6 +169,13 @@ export function build(it: Item, pal: Palette, clip?: Pt[]): THREE.Group {
   const AJAR = 1.48
   /** The box of a drawer behind its front, pulled out by `out`. */
   const tray = (m: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number) => { b(m, w, .01, d, x, y, z, .001); for (const s of [-1, 1]) b(m, .012, h, d, x + s * (w / 2 - .006), y, z, .001); b(m, w - .024, h, .012, x, y, z - d / 2 + .006, .001) }
+  const slide = (from: number, out: number) => { for (const o of G.children.slice(from)) o.position.z += out }
+  /** What is behind a door: a number of shelves, as many as fit, or a hanging rail. */
+  const inside = (m: THREE.Material, x: number, w: number, y: number, h: number, d: number, what?: number | 'rail') => {
+    const rail = what === 'rail' && h > .8 && d > .3, high = rail && h > 1.6 ? y + h - .32 : 0; if (high) b(m, w, .016, d - .06, x, high, -.025, .001)
+    if (rail) { add(cyl(.0125, .0125, w, 20), metal, x, (high || y + h) - .07, 0, 0, 0, Math.PI / 2); return }
+    const n = typeof what === 'number' ? what : Math.min(9, Math.max(0, Math.round(h / .36) - 1)); for (let k = 1; k <= n; k++) b(m, w, .016, d - .06, x, y + h * k / (n + 1) - .008, -.025, .001)
+  }
   const legs = (m: THREE.Material, h: number, ix = .05, iz = .05, r = .014) => { for (const x of [-1, 1]) for (const z of [-1, 1]) add(cyl(r, r * .75, h, 16), m, x * (W / 2 - ix), h / 2, z * (D / 2 - iz)) }
   if (def.missing) { b(plain('#cfd1d6', .9), W, H, D, 0, 0, 0, .02); return G }
   if (def.own && !def.mine && !carries(def.model!)) return build({ ...it, kind: 'sofa3' }, pal, clip)
@@ -184,17 +191,22 @@ export function build(it: Item, pal: Palette, clip?: Pt[]): THREE.Group {
   }
   /** Joinery: carcass with shadow-gap doors or drawers and slim pulls. */
   const cab = (cols: number, rows: number[], y0: number, h: number, w = W, x0 = 0, d = D, pull: 'v' | 'h' | 'none' = 'h') => {
-    b(gap, w - .01, h - .01, d - .03, x0, y0 + .005, -.012, .002)
+    const ajar = !!it.ajar; if (ajar) { b(main, w - .02, h - .02, .01, x0, y0 + .01, -d / 2 + .006, .001); b(main, w - .02, .018, d - .04, x0, y0, -.02, .001) } else b(gap, w - .01, h - .01, d - .03, x0, y0 + .005, -.012, .002)
     b(main, .018, h, d - .022, x0 - w / 2 + .009, y0, -.011); b(main, .018, h, d - .022, x0 + w / 2 - .009, y0, -.011)
     b(main, w, .018, d - .022, x0, y0 + h - .018, -.011)
     const cw = w / cols, sum = rows.reduce((a, c) => a + c, 0); let y = y0
-    for (const r of rows) {
-      const rh = (r / sum) * h
+    for (const [k, r] of rows.entries()) {
+      // Low fronts are drawers. The big front of a hob is its oven, which stays shut.
+      const rh = (r / sum) * h, draw = rh < .42, oven = it.kind === 'hob' && !draw; if (ajar && k) b(main, w - .02, .016, d - .04, x0, y - .008, -.02, .001)
+      if (ajar) for (let i = draw ? 1 : 2; i < cols; i += draw ? 1 : 2) b(main, .018, rh, d - .04, x0 - w / 2 + cw * i, y, -.02, .001)
+      if (ajar && !draw && !oven) for (let i = 0; i < cols; i += 2) { const n = Math.min(2, cols - i); inside(main, x0 - w / 2 + cw * (i + n / 2), cw * n - .02, y + .018, rh - .036, d, it.kind === 'sink' ? 0 : it.kind === 'wardrobe' && i % 4 === 0 ? 'rail' : undefined) }
       for (let i = 0; i < cols; i++) {
-        const x = x0 - w / 2 + cw * (i + .5)
+        const x = x0 - w / 2 + cw * (i + .5), side = cols === 1 ? 1 : i % 2 ? -1 : 1, from = G.children.length
         b(main, cw - .003, rh - .003, .02, x, y + .0015, d / 2 - .01, .0015)
-        if (pull === 'v') { const side = cols === 1 ? 1 : i % 2 ? -1 : 1, ph = Math.min(.32, rh * .3), py = rh > 1.2 ? 1.0 - y0 + y0 : y + rh / 2; b(metal, .01, ph, .014, x + side * (cw / 2 - .035), Math.max(y + .03, py - ph / 2), d / 2 + .009, .003) }
+        if (pull === 'v') { const ph = Math.min(.32, rh * .3), py = rh > 1.2 ? 1.0 - y0 + y0 : y + rh / 2; b(metal, .01, ph, .014, x + side * (cw / 2 - .035), Math.max(y + .03, py - ph / 2), d / 2 + .009, .003) }
         if (pull === 'h') b(metal, Math.min(.2, cw * .4), .009, .014, x, y + rh - .045, d / 2 + .009, .003)
+        if (ajar && draw) { tray(main, cw - .05, rh * .6, d - .08, x, y + .022, -.03); slide(from, (d - .08) * (.7 - .5 * k / rows.length)) }
+        else if (ajar && !oven) swing(from, x - side * cw / 2, d / 2, -side * AJAR)
       }
       y += rh
     }
@@ -257,7 +269,7 @@ export function build(it: Item, pal: Palette, clip?: Pt[]): THREE.Group {
     }
     case 'sideR': { const f = plain(it.color2 ?? '#1b1c1e', .55, .2); add(cyl(W / 2, W / 2, .03, 72), f, 0, H - .02); add(cyl(W / 2 - .035, W / 2 - .035, .006, 72), it.color || it.fabric ? main : surface('leather', '#a4613a'), 0, H - .003); for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + .6; add(cyl(.009, .009, H - .03, 14), f, Math.sin(a) * (W / 2 - .03), (H - .03) / 2, Math.cos(a) * (W / 2 - .03)) } break }
     case 'ottoman': b(main, W, H - .15, D, 0, .15, 0, .05, .018); for (const x of [-1, 1]) for (const z of [-1, 1]) add(cyl(.024, .017, .16, 20), sec, x * (W / 2 - .08), .08, z * (D / 2 - .08)); break
-    case 'console': { const f = plain(it.color ?? '#141516', .6), n = Math.max(2, Math.round(W / .6)), g = gloss(it.color ?? '#0b0c0d'), w = (W - .03) / n; b(f, W, .02, D, 0, H - .02, 0, .003); b(f, W - .004, H - .17, D - .03, 0, .15, -.012, .002); for (let i = 0; i < n; i++) b(g, w - .004, H - .185, .012, -W / 2 + .015 + w * (i + .5), .155, D / 2 - .016, .001); for (const x of [-1, 1]) for (const z of [-1, 1]) b(f, .025, .16, .025, x * (W / 2 - .02), 0, z * (D / 2 - .025), .002); break }
+    case 'console': { const f = plain(it.color ?? '#141516', .6), n = Math.max(2, Math.round(W / .6)), g = gloss(it.color ?? '#0b0c0d'), w = (W - .03) / n; b(f, W, .02, D, 0, H - .02, 0, .003); if (it.ajar) { b(f, W - .004, .02, D - .03, 0, .15, -.012, .002); b(f, W - .004, H - .17, .01, 0, .15, -D / 2 + .01, .001); for (let i = 0; i <= n; i += 2) b(f, .018, H - .17, D - .04, clamp(-W / 2 + .015 + w * i, -W / 2 + .011, W / 2 - .011), .15, -.018, .001); if (n % 2) b(f, .018, H - .17, D - .04, W / 2 - .011, .15, -.018, .001) } else b(f, W - .004, H - .17, D - .03, 0, .15, -.012, .002); for (let i = 0; i < n; i++) { const x = -W / 2 + .015 + w * (i + .5), from = G.children.length, side = i % 2 ? -1 : 1; b(g, w - .004, H - .185, .012, x, .155, D / 2 - .016, .001); if (it.ajar) swing(from, x - side * w / 2, D / 2 - .01, -side * AJAR) } for (const x of [-1, 1]) for (const z of [-1, 1]) b(f, .025, .16, .025, x * (W / 2 - .02), 0, z * (D / 2 - .025), .002); break }
     case 'purifier': { const w = plain(it.color ?? '#eceded', .35), R = W / 2; add(cyl(R, R * .96, H * .36, 64), w, 0, .02 + H * .18); add(cyl(R * .9, R * .9, .025, 64), dark, 0, H * .36 + .032); add(cyl(R, R, .018, 64), plain('#4d5254', .5), 0, H * .36 + .055); add(cyl(R * .9, R * .9, .02, 64), dark, 0, H * .36 + .075); add(cyl(R * .97, R * .97, H * .38, 64), w, 0, H * .36 + .085 + H * .19); const t = new THREE.Group(); t.position.set(0, H - .1, .01); t.rotation.x = .5; for (const [r, h, y, m] of [[R * .86, .085, 0, w], [R * .78, .004, .044, dark], [R * .42, .006, .047, gloss('#2b2f31')]] as [number, number, number, THREE.Material][]) { const q = new THREE.Mesh(cyl(r, r, h, 64), m); q.position.y = y; q.castShadow = q.receiveShadow = true; t.add(q) } G.add(t); break }
     case 'gas': { b(gap, W - .01, .1, D - .1, 0, 0, -.02); cab(Math.max(1, Math.round(W / .45)), [1], .1, H - .12, W, 0, D, 'h'); b(sec, W, .02, D + .015, 0, H - .02, .008, .003); b(gloss('#0c0d0f'), W * .86, .008, D * .74, 0, H, .01, .003); const bk = plain('#1b1c1e', .6, .3); for (const x of [-1, 1]) { const X = x * W * .24; add(cyl(.05, .055, .018, 40), bk, X, H + .017); add(cyl(.028, .03, .014, 32), plain('#8a8478', .4, .7), X, H + .03); for (let i = 0; i < 4; i++) { const o = add(rbox(.11, .012, .012, .003), bk, X + Math.cos(i * Math.PI / 2) * .075, H + .04, Math.sin(i * Math.PI / 2) * .075); o.rotation.y = -i * Math.PI / 2; b(bk, .012, .04, .012, X + Math.cos(i * Math.PI / 2) * .125, H + .005, Math.sin(i * Math.PI / 2) * .125, .002) } add(cyl(.017, .019, .022, 24), metal, x * W * .07, H + .018, D * .28) } break }
     case 'hood': { const st = plain('#c3c5c6', .28, .85); b(gloss('#0c0d0f'), W, .045, D, 0, 0, 0, .006); b(st, W * .3, H - .045, D * .55, 0, .045, -D * .2, .002); break }
@@ -454,7 +466,8 @@ export function build(it: Item, pal: Palette, clip?: Pt[]): THREE.Group {
         // Blocks that stay shut are drawn in one piece, so their top and sides have no joins.
         for (let i = 0; i < V0.length;) { const v = V0[i]; if (v.hollow || v.p.curve) { i++; continue } let j = i; while (j + 1 < V0.length && V0[j + 1].p.part === v.p.part && !V0[j + 1].hollow) j++; const w = V0[j].X1 - v.X0, x = (v.X0 + V0[j].X1) / 2; b(m, w, v.h, D - t, x, v.y, -t / 2, .001); b(dk, Math.max(.002, w - .004), Math.max(.002, v.h - .004), .004, x, v.y + .002, F - t + .002, .001); i = j + 1 }
         // A dark line where one front ends and the next begins, so each door can be told apart.
-        V0.forEach((v, i) => { const { p, h, y, X1 } = v, foot = base(v), opens = p.is === 'door' || p.is === 'drawer', next = V0[i + 1]; if (!v.hollow && next && !next.hollow && !p.tiny && !next.p.tiny && Math.abs(next.X0 - X1) < .001 && Math.abs(next.y - y) < .001 && (opens || next.p.is === 'door' || next.p.is === 'drawer')) b(dk, .005, h - foot - .004, .004, X1 - (next.p.curve ? .002 : 0), y + foot, F - .0035, .0005) })
+        V0.forEach(v => { const { p, h, y, X1 } = v, foot = base(v), opens = p.is === 'door' || p.is === 'drawer', next = V0.find(q => Math.abs(q.X0 - X1) < .001 && q.y < y + h - .01 && q.y + q.h > y + .01), over = V0.find(q => Math.abs(q.y - y - h) < .001 && q.X0 < X1 - .01 && q.X1 > v.X0 + .01); if (!v.hollow && !p.curve && !p.tiny && over && !over.hollow && !over.p.tiny) b(dk, v.w - .004, .005, .004, v.x, y + h - .0025, F - .0035, .0005)
+          if (!v.hollow && next && !next.hollow && !p.tiny && !next.p.tiny && (opens || next.p.is === 'door' || next.p.is === 'drawer')) b(dk, .005, h - foot - .004, .004, X1 - (next.p.curve ? .002 : 0), y + foot, F - .0035, .0005) })
         V.forEach((v, i) => {
           const { p, w, h, x, y, X0, X1 } = v, foot = base(v), opens = p.is === 'door' || p.is === 'drawer'
           if (p.curve && !v.hollow && !opens) { prism(m, p.x0 / 100, p.x1 / 100, y, y + h); return }
@@ -497,18 +510,20 @@ export function build(it: Item, pal: Palette, clip?: Pt[]): THREE.Group {
     case 'builtin': {
       // Full-height, handle-free doors with a timber grip line, and one open bay for display.
       const wh = plain(it.color ?? '#efeeeb', .55), wd = surface(new THREE.Color(it.color2 ?? pal.wood).getHSL({ h: 0, s: 0, l: 0 }).l < .42 ? 'walnut' : 'oak', it.color2 ?? pal.wood, { rough: .8, bump: .5 }), dk = plain('#2a2a2b', .9), wr = wardrobe(it), bay = wr.bay / 100, dw = W - bay, n = wr.doors, cw = dw / n, y1 = .92, end = wr.at === 'right' ? 1 : -1, dc = -end * bay / 2, front = wr.opens !== 'side', side = wr.opens !== 'front', F = D / 2
-      b(wh, W, .08, D - .05, 0, 0, -.025, .001); for (const s of bay ? [-end] : [-1, 1]) b(wh, .018, H - .13, D - .004, s * (W / 2 - .009), .08, 0, .001); b(dk, dw - .04, H - .1, D - .03, dc, .085, -.015, .001); b(wh, W, .05, D, 0, H - .05, 0, .001)
-      for (let i = 0; i < n; i++) { const x = dc - dw / 2 + cw * (i + .5); b(wh, cw - .004, y1 - .096, .02, x, .084, F - .011, .0015); b(wh, cw - .004, H - y1 - .076, .02, x, y1 + .022, F - .011, .0015) } b(it.vanity ? wh : wd, dw, .016, .018, dc, y1 - .006, F - (it.vanity ? .02 : .014), .002)
+      b(wh, W, .08, D - .05, 0, 0, -.025, .001); for (const s of bay ? [-end] : [-1, 1]) b(wh, .018, H - .13, D - .004, s * (W / 2 - .009), .08, 0, .001); if (!it.ajar) b(dk, dw - .04, H - .1, D - .03, dc, .085, -.015, .001); b(wh, W, .05, D, 0, H - .05, 0, .001)
+      if (it.ajar) { b(wh, dw - .02, H - .12, .012, dc, .08, -F + .008, .001); b(wh, dw - .02, .018, D - .04, dc, .08, -.02, .001); b(wh, dw - .02, .022, D - .04, dc, y1 - .003, -.02, .001); if (bay) b(wh, .018, H - .13, D - .04, dc + end * (dw / 2 - .009), .08, -.02, .001)
+        for (let i = 0; i < n; i += 2) { const k = Math.min(2, n - i), x = dc - dw / 2 + cw * (i + k / 2); if (i) b(wh, .018, H - .13, D - .04, x - cw * k / 2, .08, -.02, .001); inside(wh, x, cw * k - .02, .1, y1 - .11, D); inside(wh, x, cw * k - .02, y1 + .02, H - y1 - .07, D, i % 4 ? undefined : 'rail') } }
+      for (let i = 0; i < n; i++) { const x = dc - dw / 2 + cw * (i + .5), from = G.children.length, side = n > 1 && i % 2 ? -1 : 1; b(wh, cw - .004, y1 - .096, .02, x, .084, F - .011, .0015); b(wh, cw - .004, H - y1 - .076, .02, x, y1 + .022, F - .011, .0015); if (it.ajar) swing(from, x - side * cw / 2, F, -side * AJAR) } b(it.vanity ? wh : wd, dw, .016, .018, dc, y1 - .006, F - (it.vanity ? .02 : .014), .002)
       if (bay && it.vanity) {
         // A dressing table: drawer and wood top at sitting height, mirror behind, two shelves above.
         const cx = end * (W / 2 - bay / 2), iw = bay - .036, T = .74; b(wh, .018, H - .05, D, cx - end * (bay / 2 - .009), 0, 0, .001); b(wh, bay - .02, H - .05, .012, cx, 0, -F + .006, .001)
         if (side) { b(wh, bay - .004, H - .06, .02, cx, .008, F - .01, .0015); b(wh, .022, H - .05, .03, cx + end * (bay / 2 - .011), 0, -F + .015, .001); add(new THREE.PlaneGeometry(D - .06, 1.74 - T - .03), mirror(), cx - end * (bay / 2 - .02), (1.74 + T + .03) / 2, 0, 0, end * Math.PI / 2); b(wh, .02, .15, D - .05, cx + end * (bay / 2 - .02), T - .16, 0, .0015) }
-        else { b(wh, .018, H - .05, D, cx + end * (bay / 2 - .009), 0, 0, .001); add(new THREE.PlaneGeometry(iw, 1.74 - T - .03), mirror(), cx, (1.74 + T + .03) / 2, -F + .0135); b(wh, iw, .15, .02, cx, T - .16, F - .02, .0015) }
-        b(wh, iw, .12, D - .08, cx, T - .13, 0, .001); b(wd, iw + .01, .03, D - .035, cx, T, 0, .002); for (const y of [1.74, 2.14]) b(wd, iw, .035, D - .04, cx, y, 0, .002)
+        else { b(wh, .018, H - .05, D, cx + end * (bay / 2 - .009), 0, 0, .001); add(new THREE.PlaneGeometry(iw, 1.74 - T - .03), mirror(), cx, (1.74 + T + .03) / 2, -F + .0135); const from = G.children.length; b(wh, iw, .15, .02, cx, T - .16, F - .02, .0015); if (it.ajar) { tray(wh, iw - .02, .09, D - .1, cx, T - .13, -.03); slide(from, (D - .1) * .5) } }
+        if (side || !it.ajar) b(wh, iw, .12, D - .08, cx, T - .13, 0, .001); b(wd, iw + .01, .03, D - .035, cx, T, 0, .002); for (const y of [1.74, 2.14]) b(wd, iw, .035, D - .04, cx, y, 0, .002)
         const pots = [['#d9b36a', .022, .07], ['#eceae5', .026, .11], ['#7d3340', .022, .09], ['#3b6f95', .034, .045], ['#ddd8cf', .02, .13], ['#2b2b2d', .021, .1]] as [string, number, number][]; pots.forEach(([c, r, h], i) => { const u = (i - 2.5) * .068, v = i % 2 ? .05 : -.02, X = side ? cx + v : cx + u * (iw / .44), Z = side ? u * (D / .5) : v; add(cyl(r, r, h, 24), plain(c, .3), X, T + .03 + h / 2, Z); add(cyl(r * .8, r * .8, .02, 24), plain('#c9a860', .3, .8), X, T + .04 + h, Z) })
       } else if (bay) {
         const cx = end * (W / 2 - bay / 2), iw = bay - .036; for (const s of [-1, 1]) b(wh, .018, side && s === end ? y1 - .09 : H - .13, D, cx + s * (bay / 2 - .009), .08, 0, .001); if (!front) b(wh, bay - .004, H - y1 - .076, .02, cx, y1 + .022, F - .011, .0015); if (front && side) b(wh, .018, H - y1 - .06, .018, cx + end * (bay / 2 - .009), y1 + .01, -F + .012, .001); b(wh, iw, H - .13, .012, cx, .08, -F + .008, .001)
-        const dh = (y1 - .1) / 3; for (let i = 0; i < 3; i++) b(wh, iw - .002, dh - .016, .02, cx, .09 + i * dh, F - .012, .0015); b(dk, iw, y1 - .12, .01, cx, .09, F - .03, .001); b(wd, iw, .022, D - .015, cx, y1 - .012, 0, .002)
+        const dh = (y1 - .1) / 3; for (let i = 0; i < 3; i++) { const from = G.children.length; b(wh, iw - .002, dh - .016, .02, cx, .09 + i * dh, F - .012, .0015); if (it.ajar) { tray(wh, iw - .02, dh * .6, D - .08, cx, .1 + i * dh, -.03); slide(from, (D - .08) * (.7 - .5 * i / 3)) } } if (!it.ajar) b(dk, iw, y1 - .12, .01, cx, .09, F - .03, .001); b(wd, iw, .022, D - .015, cx, y1 - .012, 0, .002)
         const s2 = H - .42, s1 = s2 - .36; for (const y of [s1, s2]) b(wd, iw, .022, D - .03, cx, y, 0, .002)
         const ry = s1 - .08; add(cyl(.011, .011, iw, 20), plain('#9b9c9d', .3, .8), cx, ry, 0, 0, 0, Math.PI / 2)
         const L = Math.min(.68, ry - y1 - .2); for (const [i, [c, sl, k]] of ([['#b98f68', true, 1], ['#efece4', false, 1.08], ['#d9d7c6', true, .94], ['#8b8f94', true, 1.02]] as [string, boolean, number][]).entries()) {
