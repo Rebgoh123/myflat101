@@ -134,7 +134,19 @@ export async function traceWalls(src: string, cmPerImagePx: number, dims?: Dim[]
   })
   const ov = (p: { a: number; b: number }, q: { a: number; b: number }) => Math.min(p.b, q.b) - Math.max(p.a, q.a), len = (o: { a: number; b: number }) => o.b - o.a
   const solidBars = (hor: boolean): Bar[] => scan((x, y) => !!sol[y * W + x], W, H, hor, cm(9), cm(25)).filter(l => l.th > cm(8) && l.th < cm(60) && len(l) > l.th * 1.1).map(l => ({ c: l.c, a: l.a, b: l.b, t: l.th, fixed: true, win: [] }))
-  const sh = solidBars(true), sv = solidBars(false), maxT = cm(Math.max(32, ...[...sh, ...sv].map(b => b.t * K))) * 1.05
+  // Simple drawings fill thin walls in as one stroke: too thick for a pen line, too thin for a structural wall.
+  const thinBars = (hor: boolean): Bar[] => { const at = (x: number, y: number) => y * W + x, on = (x: number, y: number) => { const i = at(x, y); return p.d[i] > 128 && !near[i] }; return scan(on, W, H, hor, cm(35), cm(25)).filter(l => l.th >= Math.max(4, cm(4)) && l.th < cm(12) && len(l) > l.th * 4).map(l => ({ c: l.c, a: l.a, b: l.b, t: l.th, fixed: false, win: [] })) }
+  const sh = solidBars(true), sv = solidBars(false), th = thinBars(true), tv = thinBars(false), filled = th.length + tv.length > 2
+  if (filled) {
+    // A wall that runs on from the side of another shows up as two thin slices, one on top of the other.
+    for (const [hor, thin, thick] of [[true, th, sh], [false, tv, sv]] as const) {
+      const cuts = scan((x, y) => !!sol[y * W + x], W, H, hor, cm(35), cm(25)).filter(l => l.th > cm(1) && l.th <= cm(8))
+      cuts.forEach((p, i) => { for (const q of cuts.slice(i + 1)) { const a = Math.max(p.a, q.a), b = Math.min(p.b, q.b), t = p.th + q.th, c = (Math.min(p.c - p.th / 2, q.c - q.th / 2) + Math.max(p.c + p.th / 2, q.c + q.th / 2)) / 2; if (Math.abs(Math.abs(p.c - q.c) - t / 2) < 2 && t >= cm(4) && t < cm(12) && b - a > t * 4 && ![...thin, ...thick].some(o => Math.abs(o.c - c) < (o.t + t) / 2 && Math.min(o.b, b) - Math.max(o.a, a) > .5 * (b - a))) thin.push({ c, a, b, t, fixed: false, win: [] }) } })
+    }
+    // Among walls all filled black, only the clearly thicker ones are structural.
+    const ts = [...th, ...tv].map(b => b.t).sort((a, b) => a - b), mid = ts[ts.length >> 1]; for (const b of [...sh, ...sv]) if (b.t < mid * 2.3) b.fixed = false
+  }
+  const maxT = cm(Math.max(32, ...[...sh, ...sv].map(b => b.t * K))) * 1.05
   const bars = (ls: Line[], hor: boolean): Bar[] => {
     ls.sort((p, q) => p.c - q.c); const heavy = ls.filter(l => l.wt > thr), out: Bar[] = [], mids = new Set<Line>()
     // Glass: covered on both sides by lines the same distance away.
@@ -153,7 +165,8 @@ export async function traceWalls(src: string, cmPerImagePx: number, dims?: Dim[]
   }
   // On these plans every line has one weight, so a short pair with no wall in line is a basin, a toilet or a frame.
   const real = (bs: Bar[], solid: Bar[]) => !neo ? bs : bs.filter(b => len(b) >= cm(70) || [...bs, ...solid].some(o => o !== b && Math.abs(o.c - b.c) < cm(4) && Math.abs(o.t - b.t) < cm(8) && ov(o, b) > -cm(130) && len(o) + len(b) > cm(70) && len(o) > cm(35)))
-  const hb = [...real(bars(cut(rh), true), sh), ...sh], vb = [...real(bars(cut(rv), false), sv), ...sv]
+  const more = (bs: Bar[], thin: Bar[]) => [...bs, ...thin.filter(t => !bs.some(b => Math.abs(b.c - t.c) < (b.t + t.t) / 2 && ov(b, t) > .5 * len(t)))]
+  const hb = [...more(real(bars(cut(rh), true), sh), th), ...sh], vb = [...more(real(bars(cut(rv), false), sv), tv), ...sv]
   type Seg = Bar & { hor: boolean; only?: boolean; ops: { a: number; b: number; kind: 'door' | 'gap' | 'window'; flip?: boolean; hinge?: boolean; panels?: number; vent?: boolean }[] }
   /** What fills a break in a wall: a door swing, a dashed high window, or nothing. */
   let score = 0; const dash = neo ? .5 : .6, sets = !neo ? [0] : [0, cm(4), cm(8)]

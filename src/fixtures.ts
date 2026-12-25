@@ -6,13 +6,19 @@ import { uid, type Item, type Opening, type Wall } from './model'
  * the one about half a metre from its middle, with the cistern drawn in between.
  */
 export function findToilets(p: Ink, K: number, walls: Wall[]): Item[] {
-  const { w: W, h: H, d } = p, cm = (n: number) => n / K, on = (x: number, y: number) => d[y * W + x] > 60, seen = new Uint8Array(W * H), st: number[] = [], hit: { x: number; y: number; s: number }[] = []
+  const { w: W, h: H, d } = p, cm = (n: number) => n / K, on = (x: number, y: number) => d[y * W + x] > 60, seen = new Uint8Array(W * H), st: number[] = [], hit: { x: number; y: number; s: number; /** Which way its square end points, towards the wall. */ back?: number }[] = []
   for (let i = 0; i < seen.length; i++) {
     if (seen[i] || d[i] > 60) continue; let x0 = W, y0 = H, x1 = 0, y1 = 0, n = 0; const all: number[] = []; st.push(i); seen[i] = 1
     while (st.length) { const k = st.pop()!, x = k % W, y = (k / W) | 0; n++; if (all.length < 40000) all.push(k); if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y
       if (x > 0 && !seen[k - 1] && d[k - 1] <= 60) { seen[k - 1] = 1; st.push(k - 1) } if (x < W - 1 && !seen[k + 1] && d[k + 1] <= 60) { seen[k + 1] = 1; st.push(k + 1) }
       if (y > 0 && !seen[k - W] && d[k - W] <= 60) { seen[k - W] = 1; st.push(k - W) } if (y < H - 1 && !seen[k + W] && d[k + W] <= 60) { seen[k + W] = 1; st.push(k + W) } }
     const w = (x1 - x0 + 1) * K, h = (y1 - y0 + 1) * K, full = (n * K * K) / (w * h), r = w / h
+    // Others are drawn as a D: one end round, the end by the wall square. Basins have four corners alike.
+    if (Math.min(w, h) > 17 && Math.min(w, h) < 33 && Math.max(w, h) > 32 && Math.max(w, h) < 54 && Math.max(w, h) > Math.min(w, h) * 1.4 && full > .85 && full < .985) {
+      const q = Math.max(2, Math.round(.22 * Math.min(x1 - x0 + 1, y1 - y0 + 1))), N = [0, 0, 0, 0]; for (const k of all) { const x = k % W, y = (k / W) | 0, l = x < x0 + q, r = x > x1 - q, t = y < y0 + q, b = y > y1 - q; if (t && l) N[0]++; if (t && r) N[1]++; if (b && r) N[2]++; if (b && l) N[3]++ }
+      const round = N.map(n => n < q * q * .6), firm = N.map(n => n > q * q * .75), back = w > h ? (round[0] && round[3] && firm[1] && firm[2] ? 90 : round[1] && round[2] && firm[0] && firm[3] ? 270 : -1) : round[0] && round[1] && firm[2] && firm[3] ? 180 : round[2] && round[3] && firm[0] && firm[1] ? 0 : -1
+      if (back >= 0) hit.push({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, s: Math.max(w, h), back }); continue
+    }
     if (Math.min(w, h) < 16 || Math.max(w, h) > 46 || r < .6 || r > 1.65 || full < .7 || full > .86) continue
     // Basins are notched and corners are square, so compare with a true oval of the same size.
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, rx = (x1 - x0 + 1) / 2, ry = (y1 - y0 + 1) / 2; let inn = 0; for (const k of all) if (((k % W - cx) / rx) ** 2 + (((k / W | 0) - cy) / ry) ** 2 <= 1) inn++
@@ -23,7 +29,7 @@ export function findToilets(p: Ink, K: number, walls: Wall[]): Item[] {
   for (const c of hit.sort((a, b) => b.s - a.s)) {
     const X = c.x * K, Y = c.y * K; if (out.some(o => Math.hypot(o.x - X, o.y - Y) < 45)) continue
     let best: { q: number; rot: number; gap: number } | null = null
-    search: for (const [dx, dy, rot] of [[0, -1, 0], [1, 0, 90], [0, 1, 180], [-1, 0, 270]]) for (const w of walls) {
+    search: for (const [dx, dy, rot] of [[0, -1, 0], [1, 0, 90], [0, 1, 180], [-1, 0, 270]]) if (c.back === undefined || c.back === rot) for (const w of walls) {
       const hor = Math.abs(w.a.y - w.b.y) < 1, ver = Math.abs(w.a.x - w.b.x) < 1; if (dx ? !ver : !hor) continue
       const s = dx ? Y : X, lo = dx ? Math.min(w.a.y, w.b.y) : Math.min(w.a.x, w.b.x), hi = dx ? Math.max(w.a.y, w.b.y) : Math.max(w.a.x, w.b.x); if (s < lo || s > hi) continue
       const gap = (dx ? (w.a.x - X) * dx : (w.a.y - Y) * dy) - w.t / 2; if (gap > 0 && gap < 28) { best = null; break search } if (gap < 28 || gap > 75) continue // nearer than this is a basin

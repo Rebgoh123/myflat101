@@ -169,7 +169,7 @@ export function settle(L: Level, id: string) {
 export const settleAll = (L: Level) => { for (const w of L.walls.filter(w => w.open === w.id)) if (find(L, w.id)) { const legs = L.walls.filter(v => v.open === w.id && v.id !== w.id); if ([w.a, w.b].some(p => !held(L, p) && !legs.some(v => dist(v.a, p) < 3 || dist(v.b, p) < 3)) || legs.some(v => ![v.a, v.b].some(p => held(L, p)))) settle(L, w.id) } }
 export const merge = (L: Level, id: string) => { const w = find(L, id); if (w?.open) L.walls = L.walls.filter(v => v.open !== w.open) }
 /** Divides a room at its narrowest sensible place, keeping clear of furniture and doors. */
-export function split(L: Level, face: Face): string | null {
+export function split(L: Level, face: Face, /** Two places that must end up in different areas. */ apart?: [Pt, Pt]): string | null {
   const P = face.poly, n = P.length, S = P.reduce((s, p, i) => { const q = P[(i + 1) % n]; return s + p.x * q.y - q.x * p.y }, 0) > 0 ? 1 : -1, V = P.filter((p, i) => { const a = P[(i + n - 1) % n], b = P[(i + 1) % n]; return ((p.x - a.x) * (b.y - p.y) - (p.y - a.y) * (b.x - p.x)) * S < -1 })
   const C: Pt[][] = [], U = [{ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }]
   for (const p of V) { for (const q of V) if (p !== q) C.push(Math.abs(p.x - q.x) < 2 || Math.abs(p.y - q.y) < 2 ? [p, q] : [p, { x: q.x, y: p.y }, q]); for (const u of U) { const r = reach(L, { x: p.x + u.x * 3, y: p.y + u.y * 3 }, u); if (r) C.push([p, r.p]) } }
@@ -181,8 +181,8 @@ export function split(L: Level, face: Face): string | null {
     if (!clear || len < 60) continue
     for (const p of [c[0], c[c.length - 1]]) for (const o of L.openings) { const w = find(L, o.wall); if (w && dist(along(w, o.at), p) < o.w / 2 + 5) hit += 2 }
     const segs = c.slice(1).map((q, i) => ({ id: uid(), a: { ...c[i] }, b: { ...q }, t: 1, open: '' } as Wall)).filter(w => dist(w.a, w.b) > 4), main = [...segs].sort((a, b) => dist(b.a, b.b) - dist(a.a, a.b))[0]; if (!main) continue; for (const w of segs) w.open = main.id
-    const g = analyse({ walls: [...L.walls, ...segs], rooms: [] }), F = g.faces.filter(f => inside(f.label, P)).map(f => f.area); if (g.faces.length !== before + 1 || F.length !== 2 || Math.min(...F) < Math.max(25000, face.area * .2)) continue
-    const s = len + 250 * Math.abs(F[0] - F[1]) / face.area + 90 * hit + 40 * (c.length - 2); if (s < low) { low = s; best = segs }
+    const g = analyse({ walls: [...L.walls, ...segs], rooms: [] }), F = g.faces.filter(f => inside(f.label, P)).map(f => f.area); if (g.faces.length !== before + 1 || F.length !== 2 || Math.min(...F) < Math.max(25000, apart ? 0 : face.area * .2)) continue; if (apart && g.faces.some(f => inside(apart[0], f.poly) && inside(apart[1], f.poly))) continue
+    const s = len + (apart ? 0 : 250 * Math.abs(F[0] - F[1]) / face.area) + 90 * hit + 40 * (c.length - 2); if (s < low) { low = s; best = segs }
   }
   if (!best) return null; L.walls.push(...best); return best[0].open!
 }

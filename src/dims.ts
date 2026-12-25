@@ -29,7 +29,7 @@ const templates = (): Tpl[] => bank ??= (() => {
   }
   return out
 })()
-const readDigit = (p: Ink, c: Comp): [string, number] => { const r = (c.x1 - c.x0 + 1) / (c.y1 - c.y0 + 1); if (r < .3) return ['1', .8]; const g = grid(p, c); let best = '', s = -1; for (const t of templates()) { if (t.ch === '1' ? r > t.r * 1.5 : r > t.r * 1.7 || r < t.r * .45) continue; let k = 0; for (let i = 0; i < g.length; i++) k += g[i] * t.g[i]; if (k > s) { s = k; best = t.ch } } return [best, s] }
+export const readDigit = (p: Ink, c: Comp): [string, number] => { const r = (c.x1 - c.x0 + 1) / (c.y1 - c.y0 + 1); if (r < .3) return ['1', .8]; const g = grid(p, c); let best = '', s = -1; for (const t of templates()) { if (t.ch === '1' ? r > t.r * 1.5 : r > t.r * 1.7 || r < t.r * .45) continue; let k = 0; for (let i = 0; i < g.length; i++) k += g[i] * t.g[i]; if (k > s) { s = k; best = t.ch } } return [best, s] }
 type Text = { text: string; score: number; x0: number; x1: number; y0: number; y1: number; parts: Comp[] }
 function strings(p: Ink): Text[] {
   const all = comps(p, Math.max(p.w, p.h) * .035), big = all.filter(c => c.y1 - c.y0 >= 8 && c.y1 - c.y0 > (c.x1 - c.x0) * .75).sort((a, b) => a.x0 - b.x0), used = new Set<Comp>(), out: Text[] = []; if (big.length > 4000) return out // a photo or dense pattern, not lettering

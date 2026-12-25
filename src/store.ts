@@ -1,13 +1,17 @@
 import { create } from 'zustand'
 import { ensure, unpackDoc } from './pieces'
 import { current, produce, setAutoFreeze } from 'immer'
-import { analyse, clamp, corners, dist, emptyLevel, extent, faceAt, inside, OPENING, overlap, project, roomFloor, syncRooms, uid, type Doc, type Item, type Level, type OpeningKind, type Pt, type Rect } from './model'
+import { analyse, clamp, corners, dist, emptyLevel, extent, faceAt, inside, OPENING, overlap, project, roomFloor, syncRooms, uid, type Doc, type Item, type Level, type OpeningKind, type Pt, type Rect , roomPalette } from './model'
 import { isOuter, fit, hack, join, joinAll, merge, settleAll, shape, split, straighten, untangle, widen } from './walls'
 import { STYLES } from './styles'
+import { dressed, hold, recolour, themeOf, type Before, type Theme } from './themes'
 import { DEF, nameOf } from './catalog'
 import { followFaces, type Run } from './faces'
 import { onWall, openWall, stick } from './carpentry'
-import { furnishRoom } from './furnish'
+import { shelterDoor } from './conceal'
+import { cover, hides, shoes, tvWall } from './builtins'
+import { clearSpot } from './furnish'
+import { arrange, type Plan } from './layouts'
 setAutoFreeze(false)
 /** `at` is where along a wall it was clicked, in cm. */
 export type Sel = { type: 'wall' | 'opening' | 'item' | 'room' | 'underlay'; id: string; at?: number; /** Which face of the wall was clicked, and whether its paint and finishes are open. */ side?: number; design?: boolean; /** Which part of a cabinet front, in cm across and up. */ leaf?: [number, number] } | null
@@ -16,10 +20,10 @@ export const ADDED: Record<OpeningKind, string> = { door: 'Door', sliding: 'Slid
 export type Tool = 'select' | 'room' | 'wall' | 'door' | 'window' | 'sliding' | 'gap' | 'half' | 'scale' | 'measure'
 export type View = 'plan' | 'split' | '3d' | 'walk'
 type S = {
-  doc: Doc | null; level: number; past: Doc[]; future: Doc[]; sel: Sel; tool: Tool; view: View; panel: 'do' | 'plan' | 'furniture' | 'style' | 'rooms' | null
+  doc: Doc | null; level: number; past: Doc[]; future: Doc[]; sel: Sel; tool: Tool; view: View; panel: 'do' | 'plan' | 'furniture' | 'style' | 'rooms' | null; /** Where a newly uploaded plan is on its way to a finished home. */ stage: 'reading' | 'scale' | 'none' | 'check' | 'names' | null
   hour: number; sunDir: number; cutaway: boolean; saved: boolean; toast: string; oops: boolean; preview: Preview; /** The one room on show, or null for the whole home. */ focus: string | null; /** One-room view without walls. */ bare: boolean; dims: boolean; notes: Record<string, string[]>
   set(p: Partial<S>): void; open(d: Doc): void; close(): void; edit(f: (l: Level, d: Doc) => void, o?: { live?: boolean; sync?: boolean }): void; begin(): void; undo(): void; redo(): void; say(t: string, undo?: boolean): void; put(kind: OpeningKind, wall: string, at: number): void; tidy(): void; divide(room: string): void; unite(line: string): void; patch(room: string): void; boxUp(opening: string): void
-  addItem(kind: string, p?: Pt, like?: Partial<Item>): void; /** Builds carpentry on a wall, fitted between its corners and doors. */ boxOn(run: Run, x: number, like?: Partial<Item>): boolean; remove(): void; duplicate(): void; furnish(ids: string[]): void
+  addItem(kind: string, p?: Pt, like?: Partial<Item>): boolean; /** Builds carpentry on a wall, fitted between its corners and doors. */ boxOn(run: Run, x: number, like?: Partial<Item>): boolean; remove(): void; duplicate(): void; furnish(ids: string[], theme?: { t: Theme; was: Before; shell: boolean; /** Bring carpentry along too. */ built?: boolean; room: string | null; /** Walls and rooms of the chosen layout, and whether furniture is turned around. */ lay?: { plan: Plan | null; turned: boolean } }): void
 }
 let hush = 0
 /** Loose pieces standing on `on`: a lamp on a bedside table, a tray on a coffee table. */
@@ -37,14 +41,14 @@ function tidied(l: Level) {
     if (a.length !== b.length) (l as any)[k] = b; else b.forEach((v, i) => { if (JSON.stringify(v) !== JSON.stringify(a[i])) (l as any)[k][i] = v }) }
 }
 export const useStore = create<S>((set, get) => ({
-  doc: null, level: 0, past: [], future: [], sel: null, tool: 'select', view: 'split', panel: 'plan', hour: 15, sunDir: 215, cutaway: true, saved: true, toast: '', oops: false, preview: null, focus: null, bare: false, dims: false, notes: {},
+  doc: null, level: 0, past: [], future: [], sel: null, tool: 'select', view: 'split', panel: 'plan', stage: null, hour: 15, sunDir: 215, cutaway: true, saved: true, toast: '', oops: false, preview: null, focus: null, bare: false, dims: false, notes: {},
   set: p => set(p),
-  open: d => { const doc = ensure(square(d)); if (!seen.has(d.id)) seen.set(d.id, d.updated); set({ doc, level: 0, past: [], future: [], sel: null, preview: null, focus: null, tool: 'select', saved: true, notes: {}, view: doc.levels[0].walls.length ? '3d' : 'plan', panel: doc.levels[0].walls.length ? 'do' : 'plan' }) },
+  open: d => { const doc = ensure(square(d)); if (!seen.has(d.id)) seen.set(d.id, d.updated); set({ doc, level: 0, past: [], future: [], sel: null, preview: null, focus: null, tool: 'select', saved: true, notes: {}, stage: null, view: doc.levels[0].walls.length ? '3d' : 'plan', panel: doc.levels[0].walls.length ? 'do' : 'plan' }) },
   close: () => set({ doc: null, sel: null }),
-  begin: () => { const { doc, past } = get(); if (doc) set({ past: [...past.slice(-79), doc], future: [] }) },
+  begin: () => { const { doc, past } = get(); if (doc) set({ toast: '', past: [...past.slice(-79), doc], future: [] }) },
   edit: (f, o = {}) => { const { doc, level } = get(); if (!doc) return; if (!o.live) get().begin(); let next = produce(doc, d => { const was = doc.levels[level].items; f(d.levels[level], d); if (d.levels[level].items.length === was.length) carry(was, d.levels[level].items); if (!o.live && d.levels[level].walls !== doc.levels[level].walls) { tidied(d.levels[level]) } if (o.sync) syncRooms(d.levels[level]); d.updated = Date.now() }); const l = next.levels[level]; if (l?.faces?.length && (l.walls !== doc.levels[level].walls || l.rooms !== doc.levels[level].rooms)) next = produce(next, d => followFaces(d.levels[level])); set({ doc: next, saved: false }) },
-  undo: () => { const { past, doc, future, level } = get(); if (past.length && doc) { const p = past[past.length - 1]; set({ doc: p, past: past.slice(0, -1), future: [doc, ...future], sel: still(p, Math.min(level, p.levels.length - 1), get().sel), saved: false, level: Math.min(level, p.levels.length - 1) }) } },
-  redo: () => { const { past, doc, future, level } = get(); if (future.length && doc) set({ doc: future[0], past: [...past, doc], future: future.slice(1), sel: still(future[0], Math.min(level, future[0].levels.length - 1), get().sel), saved: false, level: Math.min(level, future[0].levels.length - 1) }) },
+  undo: () => { const { past, doc, future, level } = get(); if (past.length && doc) { const p = past[past.length - 1]; set({ toast: '', doc: p, past: past.slice(0, -1), future: [doc, ...future], sel: still(p, Math.min(level, p.levels.length - 1), get().sel), saved: false, level: Math.min(level, p.levels.length - 1) }) } },
+  redo: () => { const { past, doc, future, level } = get(); if (future.length && doc) set({ toast: '', doc: future[0], past: [...past, doc], future: future.slice(1), sel: still(future[0], Math.min(level, future[0].levels.length - 1), get().sel), saved: false, level: Math.min(level, future[0].levels.length - 1) }) },
   say: (t, undo = false) => { set({ toast: t, oops: undo }); clearTimeout(hush); hush = window.setTimeout(() => set({ toast: '' }), undo ? 8000 : 5200) },
   /** Puts something in a wall, always fitted into free space. Clicking an existing opening swaps it instead. */
   put: (kind, wall, at) => {
@@ -94,12 +98,18 @@ export const useStore = create<S>((set, get) => ({
     edit(l => { l.items.push(it) }); set({ sel: { type: 'item', id: it.id }, tool: 'select' })
   },
   addItem: (kind, p, like) => {
-    const { doc, level, sel } = get(); if (!doc) return; const L = doc.levels[level], g = analyse(L), d = DEF[kind]
+    const { doc, level, sel } = get(); if (!doc) return false; const L = doc.levels[level], g = analyse(L), d = DEF[kind]
     const only = g.faces.find(f => f.room && f.room.id === get().focus), f = only ? only : sel?.type === 'room' ? g.faces.find(f => f.room?.id === sel.id) : sel?.type === 'item' ? faceAt(g, L.items.find(i => i.id === sel.id) ?? { x: 0, y: 0 }) : [...g.faces].sort((a, b) => b.area - a.area)[0]
     const q = p ?? f?.label ?? { x: 300, y: 300 }, it: Item = { id: uid(), kind, x: q.x, y: q.y, rot: 0, w: d.w, d: d.d, h: Math.min(d.h, L.height - (d.lamp === 1 ? 0 : d.elev ?? 0)), elev: d.lamp === 1 ? L.height - d.h : d.elev ?? 0 }
     if (like) { Object.assign(it, like); it.h = Math.min(it.h, L.height - (d.lamp === 1 ? 0 : it.elev)); if (d.lamp === 1) it.elev = L.height - it.h }
     if (kind === 'boxup') { it.front ??= 'doors'; it.w = like?.w ?? 160; const v = p ? stick(L, g, it, p) : openWall(L, g, q, it.w, it.d); if (v) Object.assign(it, v) }
-    get().edit(l => { l.items.push(it) }); set({ sel: { type: 'item', id: it.id }, tool: 'select' })
+    // Nobody pointed at a place, so it goes where there is room: the room being looked at, or else one meant for it.
+    let clear = true
+    if (!p && kind !== 'boxup' && !d.flat && d.lamp !== 1) {
+      const use = ({ Living: 'living', Dining: 'living', Bedroom: 'bedroom', Kitchen: 'kitchen', Bathroom: 'bath' } as Record<string, string>)[d.cat], picked = only ?? (sel?.type === 'room' || sel?.type === 'item' ? f : undefined), F = picked ? [picked] : [...g.faces].filter(f => f.room).sort((a, b) => +(b.room!.type === use) - +(a.room!.type === use) || b.area - a.area)
+      let spot = null; for (const f of F) if ((spot = clearSpot(L, f, it))) break; clear = !!spot; if (spot) { it.x = spot.x; it.y = spot.y; it.rot = spot.rot }
+    }
+    get().edit(l => { l.items.push(it) }); set({ sel: { type: 'item', id: it.id }, tool: 'select' }); return clear
   },
   boxOn: (run, x, like) => {
     const { doc, level, edit, say } = get(); if (!doc) return false; const L = doc.levels[level], it: Item = { id: uid(), kind: 'boxup', d: 40, h: L.height, elev: 0, ...(like ?? { front: 'doors' }), ...onWall(L, analyse(L), run, x, like?.w ?? 200, like?.d ?? 40) }, w = it.w
@@ -119,10 +129,15 @@ export const useStore = create<S>((set, get) => ({
     set({ sel: null, preview: null }); get().say(sel.type === 'wall' ? 'Wall removed.' : sel.type === 'opening' ? 'Removed. The wall is closed up again.' : 'Removed.', true)
   },
   duplicate: () => { const { sel, doc, level } = get(); if (sel?.type !== 'item') return; const it = doc!.levels[level].items.find(i => i.id === sel.id)!, c = { ...it, lock: undefined, id: uid(), x: it.x + 25, y: it.y + 25 }; if (it.kind === 'boxup' && !it.loose) { const L = doc!.levels[level], a = (it.rot * Math.PI) / 180, g = analyse(L); Object.assign(c, [1, -1].map(k => stick(L, g, { ...c, x: it.x, y: it.y }, { x: it.x + Math.cos(a) * it.w * k, y: it.y + Math.sin(a) * it.w * k })).sort((p, q) => dist(q, it) - dist(p, it))[0]) } get().edit(l => { l.items.push(c) }); set({ sel: { type: 'item', id: c.id } }) },
-  furnish: ids => {
-    const { doc, level } = get(); if (!doc) return; const L = doc.levels[level], g = analyse(L), notes = { ...get().notes }, add: Item[] = []; const faces = g.faces.filter(f => f.room && ids.includes(f.room.id))
-    for (const f of faces) { const r = furnishRoom(L, f, L.items.filter(i => (i.lock || i.kind === 'boxup' || i.kind === 'made') && f === faceAt(g, i))); add.push(...r.items); notes[f.room!.id] = r.missed }
-    get().edit(l => { l.items = l.items.filter(i => i.lock || i.kind === 'patch' || i.kind === 'boxup' || i.kind === 'made' || !faces.some(f => f === faceAt(g, i))).concat(add) }); set({ notes, sel: null })
+  furnish: (ids, th) => {
+    const { doc, level } = get(); if (!doc) return; const plan = th?.lay?.plan, L = plan ? { ...doc.levels[level], ...(JSON.parse(JSON.stringify(plan)) as Plan) } : doc.levels[level], g = analyse(L), notes = { ...get().notes }, add: Item[] = []; const faces = g.faces.filter(f => f.room && ids.includes(f.room.id))
+    // Built pieces stay. Only the ones an earlier theme brought along make way for the next theme's.
+    const swap = (i: Item) => !!th && !!i.auto && faces.some(f => f === faceAt(g, i)), built = (i: Item) => !!i.lock || ((i.kind === 'boxup' || i.kind === 'made') && !swap(i)), base = { ...L, items: L.items.filter(built) }, look = (f: (typeof faces)[number]) => th?.t.pal ?? roomPalette(doc, f.room!), hid = th?.built ? cover(base, g, faces, look, th.t) : null
+    for (const f of faces) { const mine = base.items.filter(i => f === faceAt(g, i)); if (hid?.face === f) mine.push(hid.it); const r = arrange({ ...base, items: mine }, f, mine, !!th?.lay?.turned), t = th?.t ?? themeOf(roomPalette(doc, f.room!)); let made = r.items; const bare = { ...base, items: mine }
+      if (th?.built && (f.room!.type === 'living' || f.room!.type === 'dining')) { made = tvWall(bare, f, made, look(f), th.t); const s = shoes(bare, g, f, made, look(f), th.t); if (s) made = [...made, s] }
+      add.push(...dressed(made, t, L.height)); if (hid?.face === f) add.push(hid.it); notes[f.room!.id] = r.missed }
+    const lost = L.items.some(i => swap(i) && hides(i)) && !hid ? shelterDoor(L)?.door : undefined
+    get().edit((l, d) => { if (plan) { l.walls = L.walls; l.openings = L.openings; l.rooms = L.rooms } if (th) { if (!th.shell) for (const i of l.items) { const f = faceAt(g, i); if (built(i) && (!th.room || f?.room?.id === th.room)) hold(i, roomPalette(doc, f?.room)) } recolour(d, th.was, th.t, th.shell, th.room) } l.items = l.items.filter(i => built(i) || i.kind === 'patch' || !faces.some(f => f === faceAt(g, i))).concat(add); for (const o of l.openings) { if (o.id === hid?.door) o.shut = true; if (o.id === lost) delete o.shut } }); set({ notes, sel: null })
     const m = faces.flatMap(f => notes[f.room!.id].map(k => `${k} (${f.room!.name})`)); get().say(m.length ? `Furnished. Did not fit: ${m.join(', ')}.` : faces.length > 1 ? 'Rooms furnished.' : 'Room furnished.')
   },
 }))
