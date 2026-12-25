@@ -3,7 +3,7 @@
  * Widths and heights are shares, so a design keeps its proportions when the whole piece is resized.
  */
 export type Fill = 'open' | 'door' | 'glass' | 'drawer' | 'rail' | 'gap' | 'tv' | 'hidden'
-export type Cell = { h: number; is: Fill; /** Shelves inside, doors across, or drawers stacked. */ n?: number }
+export type Cell = { h: number; is: Fill; /** Shelves inside, doors across, or drawers stacked. */ n?: number; /** A single door with its hinge on the other side. */ flip?: boolean }
 export type Make = { name?: string; cols: { w: number; cells: Cell[] }[]; base: 'legs' | 'plinth' | 'floor'; lift: number; pull: 'bar' | 'knob' | 'none'; /** Doors and drawers in a finish of their own; the colour is the piece's third one. */ front?: 'paint' | 'wood'; /** Open sections have no back. */ airy?: boolean; /** Hidden doors are drawn open. */ ajar?: boolean; /** A single hidden door hinges on the right. */ flip?: boolean }
 export const FILLS: Fill[] = ['open', 'door', 'glass', 'drawer', 'rail', 'tv', 'hidden', 'gap'], MOST = 8
 export const SHUT = (f: Fill) => f === 'door' || f === 'glass' || f === 'drawer' || f === 'hidden'
@@ -11,10 +11,10 @@ type Size = { w: number; d: number; h: number }
 const num = (v: unknown, lo: number, hi: number, or: number) => { const n = typeof v === 'number' ? v : typeof v === 'string' ? parseFloat(v) : NaN; return isFinite(n) ? Math.min(hi, Math.max(lo, n)) : or }
 /** Makes any design safe to draw, whoever wrote it. */
 export function sane(m: any): Make {
-  const cols = (Array.isArray(m?.cols) ? m.cols : []).slice(0, MOST).map((c: any) => ({ w: num(c?.w, 1, 1200, 40), cells: (Array.isArray(c?.cells) ? c.cells : []).slice(0, MOST).map((k: any) => ({ h: num(k?.h, 1, 1200, 30), is: FILLS.includes(k?.is) ? k.is as Fill : 'open' as Fill, ...(k?.n === undefined || k.n === null ? {} : { n: Math.round(num(k.n, 0, 10, 1)) }) })) })).filter((c: any) => c.cells.length)
+  const cols = (Array.isArray(m?.cols) ? m.cols : []).slice(0, MOST).map((c: any) => ({ w: num(c?.w, 1, 1200, 40), cells: (Array.isArray(c?.cells) ? c.cells : []).slice(0, MOST).map((k: any) => ({ h: num(k?.h, 1, 1200, 30), is: FILLS.includes(k?.is) ? k.is as Fill : 'open' as Fill, ...(k?.n === undefined || k.n === null ? {} : { n: Math.round(num(k.n, 0, 10, 1)) }), ...(k?.flip ? { flip: true } : {}) })) })).filter((c: any) => c.cells.length)
   return { ...(typeof m?.name === 'string' && m.name.trim() ? { name: m.name.trim().slice(0, 60) } : {}), cols: cols.length ? cols : [{ w: 1, cells: [{ h: 1, is: 'open', n: 1 }] }], base: ['legs', 'plinth', 'floor'].includes(m?.base) ? m.base : 'floor', lift: num(m?.lift, 0, 80, 10), pull: ['bar', 'knob', 'none'].includes(m?.pull) ? m.pull : 'bar', ...(m?.front === 'paint' || m?.front === 'wood' ? { front: m.front } : {}), ...(m?.airy ? { airy: true } : {}), ...(m?.ajar ? { ajar: true } : {}), ...(m?.flip ? { flip: true } : {}) }
 }
-export type Box = { c: number; k: number; x0: number; x1: number; y0: number; y1: number; is: Fill; n: number }
+export type Box = { c: number; k: number; x0: number; x1: number; y0: number; y1: number; is: Fill; n: number; flip?: boolean }
 export const BOARD = 1.8
 /** How many shelves, doors or drawers a section has when nobody said. */
 export const usual = (is: Fill, w: number, h: number) => is === 'door' || is === 'glass' ? Math.max(1, Math.min(6, Math.round(w / 50))) : is === 'drawer' ? Math.max(1, Math.min(10, Math.round(h / 22))) : is === 'hidden' ? (w > 115 ? 2 : 1) : is === 'open' ? Math.max(0, Math.min(10, Math.round(h / 35) - 1)) : 0
@@ -22,7 +22,7 @@ export const usual = (is: Fill, w: number, h: number) => is === 'door' || is ===
 export function plan(m: Make, s: Size) {
   const lift = m.base === 'floor' ? 0 : Math.min(m.lift, s.h * .7), allGap = m.cols.every(c => c.cells.every(k => k.is === 'gap')), top = Math.min(allGap ? 3 : BOARD, s.h * .3), y1 = s.h - top, sw = m.cols.reduce((a, c) => a + c.w, 0), xs = [0], boxes: Box[] = [], foot: number[] = []
   m.cols.forEach((c, i) => { const x0 = xs[i], x1 = x0 + s.w * c.w / sw, sh = c.cells.reduce((a, k) => a + k.h, 0); xs.push(x1); let y = y1, low = y1
-    c.cells.forEach((k, j) => { const h = (y1 - lift) * k.h / sh, b = { c: i, k: j, x0, x1, y0: y - h, y1: y, is: k.is, n: k.n ?? usual(k.is, x1 - x0, h) }; if (k.is !== 'gap') low = b.y0; if (SHUT(k.is)) b.n = Math.max(1, b.n); boxes.push(b); y -= h }); foot.push(c.cells[c.cells.length - 1].is === 'hidden' ? 0 : low) })
+    c.cells.forEach((k, j) => { const h = (y1 - lift) * k.h / sh, b = { c: i, k: j, x0, x1, y0: y - h, y1: y, is: k.is, n: k.n ?? usual(k.is, x1 - x0, h), flip: k.flip }; if (k.is !== 'gap') low = b.y0; if (SHUT(k.is)) b.n = Math.max(1, b.n); boxes.push(b); y -= h }); foot.push(c.cells[c.cells.length - 1].is === 'hidden' ? 0 : low) })
   return { lift, top, y1, xs, boxes, foot }
 }
 /** Where upright boards stand: at each column edge, wherever a section beside it needs a side. */

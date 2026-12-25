@@ -10,7 +10,7 @@ import { onWall, openWall, stick } from './carpentry'
 import { furnishRoom } from './furnish'
 setAutoFreeze(false)
 /** `at` is where along a wall it was clicked, in cm. */
-export type Sel = { type: 'wall' | 'opening' | 'item' | 'room' | 'underlay'; id: string; at?: number; /** Which face of the wall was clicked, and whether its paint and finishes are open. */ side?: number; design?: boolean } | null
+export type Sel = { type: 'wall' | 'opening' | 'item' | 'room' | 'underlay'; id: string; at?: number; /** Which face of the wall was clicked, and whether its paint and finishes are open. */ side?: number; design?: boolean; /** Which part of a cabinet front, in cm across and up. */ leaf?: [number, number] } | null
 export type Preview = { wall: string; at: number; w: number; kind: OpeningKind | 'hack' } | null
 export const ADDED: Record<OpeningKind, string> = { door: 'Door', sliding: 'Sliding doors', gap: 'Open doorway', half: 'Half wall', window: 'Window' }
 export type Tool = 'select' | 'room' | 'wall' | 'door' | 'window' | 'sliding' | 'gap' | 'half' | 'scale' | 'measure'
