@@ -4,7 +4,7 @@ import type { Pt } from './model'
 
 export type Word = Pt & { /** What it says, in capitals. */ t: string; /** A number printed after it, as in BEDROOM 2. */ n?: string }
 /** Every word that says what a room is, or that must not be mistaken for one that does. */
-const WORDS = 'BEDROOM BEDRM KITCHEN LIVING DINING LIVING/DINING BATH BATHROOM BATH/WC WC W.C. TOILET SHOWER MAIN MASTER SERVICE YARD UTILITY HOUSEHOLD HOUSE HOUSE- HOLD SHELTER STORE STUDY BALCONY ROOM AIR-CON AIR CON AIRCON LEDGE AREA FOYER ENTRANCE HALL VOID LIFT CORRIDOR PASSAGE STAIRS PLANTER FLOOR WARDROBE LAUNDRY'.split(' ')
+const WORDS = 'BEDROOM BEDRM KITCHEN LIVING LIVING/ DINING LIVING/DINING BATH BATH/ BATHROOM BATH/WC WC W.C. TOILET SHOWER MAIN MASTER SERVICE YARD UTILITY HOUSEHOLD HOUSE HOUSE- HOLD SHELTER STORE STUDY BALCONY ROOM AIR-CON AIR CON AIRCON LEDGE AREA FOYER ENTRANCE HALL VOID LIFT CORRIDOR PASSAGE STAIRS PLANTER FLOOR WARDROBE LAUNDRY'.split(' ')
 const GH = 14, PER = 9
 /** A word squeezed to a fixed height and `n` columns, softened and evened out, so two of them can be compared. */
 function print(p: Ink, x0: number, y0: number, x1: number, y1: number, n: number) {
@@ -42,5 +42,5 @@ export function readWords(p: Ink): Word[] {
     if (s > .62) out.push({ t: best, x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2, x1: b.x1, h: b.y1 - b.y0 + 1, y0: b.y0 }); else rest.push(g)
   }
   for (const g of rest) if (g.length === 1) { const c = g[0], w = out.find(w => c.x0 > w.x1 && c.x0 - w.x1 < w.h * .9 && Math.abs(c.y0 - w.y0) < w.h * .25 && Math.abs(c.y1 - c.y0 + 1 - w.h) < w.h * .25); if (w) { const [ch, s] = readDigit(p, c); if (s > .6 && ch !== '0') w.n = ch } }
-  return out.map(({ t, x, y, n }) => ({ t, x, y, ...(n ? { n } : {}) }))
+  return out.map(({ t, x, y, n }) => ({ t: t === 'LIVING/' ? 'LIVING/DINING' : t.replace(/\/$/, ''), x, y, ...(n ? { n } : {}) }))
 }

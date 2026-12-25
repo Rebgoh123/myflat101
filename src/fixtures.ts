@@ -19,7 +19,7 @@ export function findToilets(p: Ink, K: number, walls: Wall[]): Item[] {
       const round = N.map(n => n < q * q * .6), firm = N.map(n => n > q * q * .75), back = w > h ? (round[0] && round[3] && firm[1] && firm[2] ? 90 : round[1] && round[2] && firm[0] && firm[3] ? 270 : -1) : round[0] && round[1] && firm[2] && firm[3] ? 180 : round[2] && round[3] && firm[0] && firm[1] ? 0 : -1
       if (back >= 0) hit.push({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, s: Math.max(w, h), back }); continue
     }
-    if (Math.min(w, h) < 16 || Math.max(w, h) > 46 || r < .6 || r > 1.65 || full < .7 || full > .86) continue
+    if (Math.min(w, h) < 16 || Math.max(w, h) > 52 || r < .6 || r > 1.65 || full < .7 || full > .86) continue
     // Basins are notched and corners are square, so compare with a true oval of the same size.
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, rx = (x1 - x0 + 1) / 2, ry = (y1 - y0 + 1) / 2; let inn = 0; for (const k of all) if (((k % W - cx) / rx) ** 2 + (((k / W | 0) - cy) / ry) ** 2 <= 1) inn++
     if (all.length >= 40000 || inn / (Math.PI * rx * ry + n - inn) < .9) continue
@@ -53,7 +53,7 @@ export function findDB(ink: Ink, K: number, walls: Wall[], openings: Opening[]):
   const doors = openings.filter(o => o.kind === 'door').flatMap(o => { const w = walls.find(w => w.id === o.wall); if (!w) return []; const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y); return [{ x: w.a.x + ((w.b.x - w.a.x) * o.at) / L, y: w.a.y + ((w.b.y - w.a.y) * o.at) / L }] })
   const best: { it: Item; far: number }[] = []
   for (const w of walls) {
-    if (!w.fixed) continue; const hor = Math.abs(w.a.y - w.b.y) < 1, lo = hor ? Math.min(w.a.x, w.b.x) : Math.min(w.a.y, w.b.y), hi = hor ? Math.max(w.a.x, w.b.x) : Math.max(w.a.y, w.b.y), c = hor ? w.a.y : w.a.x
+    const main = openings.some(o => o.kind === 'door' && o.w >= 115 && (q => Math.min(Math.hypot(q.x - w.a.x, q.y - w.a.y), Math.hypot(q.x - w.b.x, q.y - w.b.y)) < 130)(doors[openings.filter(z => z.kind === 'door').indexOf(o)] ?? { x: 1e9, y: 1e9 })); if (!w.fixed && !main) continue; const hor = Math.abs(w.a.y - w.b.y) < 1, lo = hor ? Math.min(w.a.x, w.b.x) : Math.min(w.a.y, w.b.y), hi = hor ? Math.max(w.a.x, w.b.x) : Math.max(w.a.y, w.b.y), c = hor ? w.a.y : w.a.x
     for (const side of [-1, 1]) {
       const P = (m: number, d: number) => { const n = c + side * (w.t / 2 + d); return hor ? { x: m, y: n } : { x: n, y: m } }, hit = (m: number, d: number) => { const p = P(m, d); return on(px(p.x), px(p.y)) }
       // 2: a line joins it to the wall. 1: the line stops at a recess behind it. 0: open, as a door leaf is.

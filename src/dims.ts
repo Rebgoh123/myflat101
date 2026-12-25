@@ -78,6 +78,19 @@ export function readDims(ink: Ink): { cmPerPx: number | null; dims: Dim[]; read:
   const mk = ({ c, hor }: (typeof all)[number], ok: boolean): Dim => { const b: Dim['box'] = [c.t.x0, c.t.y0, c.t.x1, c.t.y1], f = (y: number) => ink.h - 1 - y; return hor ? { hor, c: c.c, a: c.a, b: c.b, text: c.t.text, value: c.v * unit, box: b, ok } : { hor, c: c.c, a: f(c.b), b: f(c.a), text: c.t.text, value: c.v * unit, box: [b[1], f(b[2]), b[3], f(b[0])], ok } }
   return { cmPerPx: ratio * unit, dims: best.map(o => mk(o, true)), read: texts.size }
 }
+/** Reads the lengths, and looks again with more contrast when a drawing is faint. What every look agrees on is put together. */
+export function readLengths(ink: Ink): ReturnType<typeof readDims> & { /** The drawing is faint: its lines need darkening before walls are read. */ faint?: boolean } {
+  const first = readDims(ink); if (first.dims.length >= 8) return first
+  const looks = [first, ...[1.7, 2.5, 3.5].map(g => readDims({ ...ink, d: ink.d.map(v => Math.min(255, v * g)) }))], best = looks.reduce((a, b) => b.dims.length > a.dims.length ? b : a); if (!best.cmPerPx) return first
+  const dims = [...best.dims], over = (a: Dim['box'], b: Dim['box']) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
+  for (const l of looks) if (l !== best && l.cmPerPx && Math.abs(l.cmPerPx / best.cmPerPx - 1) < .02) for (const q of l.dims) if (!dims.some(o => over(o.box, q.box))) dims.push(q)
+  return { ...best, dims, faint: best !== first && best.dims.length > first.dims.length + 2 }
+}
+/** Places of short groups of letters or figures, lying and standing. */
+export function labels(ink: Ink): { hor: boolean; box: Dim['box'] }[] {
+  const T = turn(ink), f = (y: number) => ink.h - 1 - y, ok = (t: Text) => t.parts.length >= 3
+  return [...strings(ink).filter(ok).map(t => ({ hor: true, box: [t.x0, t.y0, t.x1, t.y1] as Dim['box'] })), ...strings(T).filter(ok).map(t => ({ hor: false, box: [t.y0, f(t.x1), t.y1, f(t.x0)] as Dim['box'] }))]
+}
 /** Measurement lines that end in round dots, found by their shape alone, so a number that could not be read still counts. */
 export function dotted(p: Ink, K: number): { dims: Dim[]; dots: { x: number; y: number; d: number }[] } {
   const { w, h } = p, cm = (n: number) => n / K, r = Math.max(2, Math.round(cm(6) / 2)), on = new Uint8Array(w * h), out: Dim[] = []

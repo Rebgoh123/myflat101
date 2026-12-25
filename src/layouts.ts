@@ -2,7 +2,7 @@
 import { furnishRoom } from './furnish'
 import { analyse, clamp, dist, extent, faceAt, inside, OPENING, overlap, project, syncRooms, uid, type Edge, type Face, type Graph, type Item, type Level, type Pt, type Wall } from './model'
 import { call } from './rooms'
-import { hack, isOuter } from './walls'
+import { hack, isOuter, runs } from './walls'
 
 export type Plan = Pick<Level, 'walls' | 'openings' | 'rooms'>
 export type Layout = { id: string; name: string; note: string; /** Walls put up. */ up: Pt[][]; /** Walls taken down. */ down: Pt[][]; /** Sofas and beds against other walls. */ turned: boolean; plan: Plan; items: Item[] }
@@ -51,8 +51,8 @@ const lives = (r: { items: Item[] }) => r.items.some(i => i.kind.startsWith('sof
 const best = <T,>(list: T[], score: (t: T) => number) => list.map(t => ({ t, s: score(t) })).filter(q => q.s > -1e6).sort((a, b) => b.s - a.s).map(q => q.t)
 
 /** A quiet room taken out of the living room, behind glass sliding doors. */
-async function study(L: Level, g: Graph) {
-  for (const f of g.faces.filter(f => f.room && (f.room.type === 'living' || f.room.type === 'dining') && f.area > 2.2e5).sort((a, b) => b.area - a.area)) {
+async function study(L: Level, g: Graph, only?: string) {
+  for (const f of g.faces.filter(f => f.room && (!only || f.room.id === only) && (f.room.type === 'living' || f.room.type === 'dining') && f.area > 2.2e5).sort((a, b) => b.area - a.area)) {
     const lines = L.walls.filter(w => w.open), C = cuts(L, f, [4.4, 9], 13, 190).filter(c => !holes(L, c.small, false).length && !lines.some(w => onEdge({ x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 }, c.small)))
     for (const c of best(C, c => -Math.abs(c.small.area / 1e4 - 6.5) * 12 + (holes(L, c.small, true).length ? 15 : 0) - (holes(L, c.rest, true).length ? 0 : 30) - dist(c.a, c.b) / 40).slice(0, 10)) {
       const len = dist(c.a, c.b), w = clamp(len - 70, 90, 180), T = build(L, c, f.room!.id, len > 190 ? 'sliding' : 'door', len > 190 ? w : 80, 'Study', 'study', len / 2), r = fill(T); await pause(); if (!lives(r) || !r.items.some(i => i.kind === 'desk' && inside(i, c.small.poly))) continue
@@ -60,8 +60,8 @@ async function study(L: Level, g: Graph) {
   return null
 }
 /** Wardrobes in a small room of their own beside the bed. */
-async function dresser(L: Level, g: Graph) {
-  const B = g.faces.filter(f => f.room?.type === 'bedroom').sort((a, b) => +/main|master/i.test(b.room!.name) - +/main|master/i.test(a.room!.name) || b.area - a.area)
+async function dresser(L: Level, g: Graph, only?: string) {
+  const B = g.faces.filter(f => f.room?.type === 'bedroom' && (!only || f.room.id === only)).sort((a, b) => +/main|master/i.test(b.room!.name) - +/main|master/i.test(a.room!.name) || b.area - a.area)
   for (const f of B.slice(0, 2)) {
     const C = cuts(L, f, [3, 7.8], 8, 150).filter(c => holes(L, c.rest, true).length > 0)
     for (const c of best(C, c => -Math.abs(c.small.area / 1e4 - 4.8) * 10 - holes(L, c.small, true).length * 25 - dist(c.a, c.b) / 50).slice(0, 10)) for (const end of [0, 1]) {
@@ -98,6 +98,21 @@ function closed(L: Level, g: Graph) {
   else { const o = T.openings.filter(o => o.kind === 'gap' && o.w >= 100).find(o => { const w = T.walls.find(w => w.id === o.wall)!, p = spot(T, o), n = dist(w.a, w.b) || 1, u = { x: (w.b.x - w.a.x) / n, y: (w.b.y - w.a.y) / n }; return between({ x: p.x - u.x * 10, y: p.y - u.y * 10 }, { x: p.x + u.x * 10, y: p.y + u.y * 10 }) }); if (!o) return null; o.kind = 'sliding'; o.h = Math.min(o.h, 210); const w = T.walls.find(w => w.id === o.wall)!, n = dist(w.a, w.b) || 1, at = (t: number) => ({ x: w.a.x + (w.b.x - w.a.x) * t / n, y: w.a.y + (w.b.y - w.a.y) * t / n }); up.push([at(o.at - o.w / 2), at(o.at + o.w / 2)]) }
   syncRooms(T); if (analyse(T).faces.length !== g.faces.length) return null; const r = fill(T); return r.items.some(i => i.kind === 'hob') && r.items.some(i => i.kind === 'sink') ? { T, r, up } : null
 }
+/** A low wall with glass above between the kitchen and the living room, and an open way through beside it. */
+function halfOpen(L: Level, g: Graph) {
+  const k = g.faces.find(f => f.room?.type === 'kitchen'); if (!k) return null
+  const E = g.edges.filter(e => { const m = { x: (e.a.x + e.b.x) / 2, y: (e.a.y + e.b.y) / 2 }, n = dist(e.a, e.b) || 1, S = [1, -1].map(q => faceAt(g, { x: m.x - (e.b.y - e.a.y) / n * 14 * q, y: m.y + (e.b.x - e.a.x) / n * 14 * q })); return S.includes(k) && S.some(f => f?.room?.type === 'living' || f?.room?.type === 'dining') })
+  const good = (T: Level) => { if (analyse(T).faces.length !== g.faces.length) return null; const r = fill(T); return r.items.some(i => i.kind === 'hob') && r.items.some(i => i.kind === 'sink') ? r : null }, low = (T: Level, wall: string, at: number, w: number) => { T.openings.push({ id: uid(), wall, kind: 'half', at, w, sill: 100, h: T.height - 100, glass: true }) }
+  const line = E.filter(e => e.wall.open).map(e => L.walls.find(w => w.id === e.wall.id)!).filter(Boolean).sort((a, b) => dist(b.a, b.b) - dist(a.a, a.b))[0]
+  if (line) { const n = dist(line.a, line.b); if (n < 200) return null
+    for (const end of [0, 1]) { const T = copy(L), w = T.walls.find(w => w.id === line.id)!, way = 100, mid = end ? n - 8 - way / 2 : 8 + way / 2; delete w.open; w.t = 10; w.added = true; T.openings.push({ id: uid(), wall: w.id, kind: 'gap', at: mid, w: way, sill: 0, h: Math.min(OPENING.gap.h, T.height) }); const from = end ? 8 : 16 + way, to = end ? n - 16 - way : n - 8; low(T, w.id, (from + to) / 2, to - from); syncRooms(T); const r = good(T); if (r) return { T, r, up: [[{ ...w.a }, { ...w.b }]], down: [] as Pt[][] } }
+    return null }
+  // A wide doorway already there: part of it is filled in, unless something was built in it.
+  const wide = L.openings.filter(o => o.kind === 'gap' && o.w >= 200).find(o => { const p = spot(L, o); return E.some(e => e.wall.id === o.wall && project(p, e.a, e.b).d < 3) && !L.items.some(i => kept(i) && dist(i, p) < i.w / 2 + 30 && i.elev < 100) })
+  if (wide) for (const end of [0, 1]) { const T = copy(L), o = T.openings.find(o => o.id === wide.id)!, w = T.walls.find(w => w.id === o.wall)!, n = dist(w.a, w.b) || 1, a = o.at - o.w / 2, b = o.at + o.w / 2, at = (t: number) => ({ x: w.a.x + (w.b.x - w.a.x) * t / n, y: w.a.y + (w.b.y - w.a.y) * t / n }), from = end ? a : a + 105, to = end ? b - 105 : b; o.w = 95; o.at = end ? b - 47.5 : a + 47.5; low(T, w.id, (from + to) / 2, to - from); const r = good(T); if (r) return { T, r, up: [[at(from), at(to)]], down: [] as Pt[][] } }
+  const free = E.filter(e => !e.wall.fixed && !isOuter(L, g, e.wall.id, (e.from + e.to) / 2)).flatMap(e => runs(L, e.wall.id).map(q => ({ e, a: Math.max(q[0], e.from) + 6, b: Math.min(q[1], e.to) - 6 }))).filter(q => q.b - q.a >= 90).sort((p, q) => q.b - q.a - (p.b - p.a))[0]; if (!free) return null
+  const T = copy(L), w = T.walls.find(w => w.id === free.e.wall.id)!, n = dist(w.a, w.b) || 1, at = (t: number) => ({ x: w.a.x + (w.b.x - w.a.x) * t / n, y: w.a.y + (w.b.y - w.a.y) * t / n }); low(T, w.id, (free.a + free.b) / 2, free.b - free.a); const r = good(T); return r ? { T, r, up: [] as Pt[][], down: [[at(free.a), at(free.b)]] } : null
+}
 /** The living room in the middle and bedrooms on both sides: one bedroom is opened up and built again at the far end. */
 async function dumbbell(L: Level, g: Graph) {
   const beds = g.faces.filter(f => f.room?.type === 'bedroom'), live = g.faces.filter(f => f.room?.type === 'living').sort((a, b) => b.area - a.area)[0]; if (beds.length < 2 || !live) return null
@@ -121,7 +136,41 @@ export async function* layouts(start: Level): AsyncGenerator<Layout> {
   const s = await study(L, g); if (s) yield { id: 'study', name: 'With a study', note: 'A new wall and glass doors make a room to work in', up: s.up, down: [], turned: false, plan: plan(s.T), items: s.r.items }; await pause()
   const d = await dresser(L, g); if (d) yield { id: 'dresser', name: 'Walk-in wardrobe', note: `A new wall in ${d.room}`, up: d.up, down: [], turned: false, plan: plan(d.T), items: d.r.items }; await pause()
   const k = kitchen(L, g); if (k) yield { id: 'kitchen', name: 'Open kitchen', note: 'Kitchen wall taken down', up: [], down: k.down, turned: false, plan: plan(k.T), items: k.r.items }; await pause()
+  const h = halfOpen(L, g); if (h) yield { id: 'half', name: 'Half-open kitchen', note: 'A low wall with glass above, so you can see through', up: h.up, down: h.down, turned: false, plan: plan(h.T), items: h.r.items }; await pause()
   const c = closed(L, g); if (c) yield { id: 'closed', name: 'Closed kitchen', note: 'Glass doors keep smoke and smell out of the living room', up: c.up, down: [], turned: false, plan: plan(c.T), items: c.r.items }; await pause()
   const m = await dumbbell(L, g); if (m) yield { id: 'dumbbell', name: 'Dumbbell', note: `Living room in the middle, ${m.room} moves to the other side`, up: m.up, down: m.down, turned: false, plan: plan(m.T), items: m.r.items }; await pause()
   const b = larger(L, g); if (b) yield { id: 'larger', name: 'Bigger living room', note: `${b.room} becomes part of it`, up: [], down: b.down, turned: false, plan: plan(b.T), items: b.r.items }
 }
+
+/** One way to use a room. `ids` are the rooms that are set out again; everything else stays as it is. */
+export type Wish = Layout & { ids: string[] }
+/** What one room could have, worked out from its own walls. Only what fits is offered. */
+export async function* wishes(start: Level, id: string): AsyncGenerator<Wish> {
+  const L = copy(start), g = analyse(L), f = g.faces.find(f => f.room?.id === id), room = f?.room; if (!f || !room) return; const none = { up: [] as Pt[][], down: [] as Pt[][], turned: false }
+  const wish = (o: { id: string; name: string; note: string; up?: Pt[][]; down?: Pt[][]; turned?: boolean }, T: Level): Wish => {
+    const now = T.rooms.find(r => r.id === id); for (const r of T.rooms) if (now && !L.rooms.some(q => q.id === r.id)) for (const k of ['style', 'wall'] as const) if (now[k] !== undefined) Object.assign(r, { [k]: now[k] })
+    const cut = [...(o.up ?? []), ...(o.down ?? [])].map(([a, b]) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, w: dist(a, b), d: 80, rot: Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI })), G = analyse(T)
+    // Another room is only touched when something in it stands where a wall comes or goes.
+    const hit = new Set(L.items.filter(i => !i.lock && cut.some(c => overlap(c, i))).map(i => faceAt(g, i)?.room?.id)), ids = T.rooms.filter(r => r.id === id || hit.has(r.id) || !L.rooms.some(q => q.id === r.id)).map(r => r.id), own = L.items.filter(kept)
+    const items = L.items.filter(i => kept(i) || !ids.includes(faceAt(g, i)?.room?.id ?? '') && !ids.includes(faceAt(G, i)?.room?.id ?? '')); for (const q of G.faces) if (q.room && ids.includes(q.room.id) && usable(q)) items.push(...arrange({ ...T, items: own }, q, own.filter(i => faceAt(G, i) === q), !!o.turned).items)
+    return { ...none, ...o, ids, plan: { walls: T.walls, openings: T.openings, rooms: T.rooms }, items }
+  }
+  const change = (o: (r: Level['rooms'][number], T: Level) => void) => { const T = copy(L); o(T.rooms.find(r => r.id === id)!, T); return T }, set = (T: Level) => { const G = analyse(T), q = G.faces.find(f => f.room?.id === id)!, own = L.items.filter(kept); return furnishRoom({ ...T, items: own }, q, own.filter(i => faceAt(G, i) === q)) }
+  if (room.type === 'bedroom' || room.type === 'study') {
+    const bed = change((r, T) => { delete r.want; if (r.type !== 'bedroom') call(T, id, 'bed') }), one = set(bed); if (one.items.some(i => i.kind.startsWith('bed'))) yield wish({ id: 'bed', name: 'Bed and wardrobe', note: 'The usual bedroom' }, bed); await pause()
+    if (room.type === 'bedroom') { const d = await dresser(change(r => { delete r.want }), analyse(bed), id); if (d) yield wish({ id: 'dresser', name: 'Walk-in wardrobe', note: 'A new wall makes a small room for clothes', up: d.up }, d.T); await pause() }
+    for (const [want, name, note, had] of [['desk', 'Bed and study corner', 'A bigger desk, for work or homework', 'desk'], ['twin', 'Two single beds', 'For children or guests who share', 'second bed']] as const) { const T = change((r, T) => { if (r.type !== 'bedroom') call(T, id, 'bed'); r.want = want }), r = set(T); if (!r.missed.includes(had) && !r.missed.includes('bed')) yield wish({ id: want, name, note }, T); await pause() }
+    const st = change((r, T) => { delete r.want; if (r.type !== 'study') call(T, id, 'study') }); if (set(st).items.some(i => i.kind === 'desk')) yield wish({ id: 'office', name: 'Study', note: 'No bed, just a desk and shelves' }, st)
+  } else if (room.type === 'kitchen') {
+    yield wish({ id: 'plain', name: 'As it is', note: 'Your walls stay' }, copy(L)); await pause()
+    const k = kitchen(L, g); if (k) yield wish({ id: 'kitchen', name: 'Open kitchen', note: 'Kitchen wall taken down', down: k.down }, k.T); await pause()
+    const h = halfOpen(L, g); if (h) yield wish({ id: 'half', name: 'Half-open kitchen', note: 'A low wall with glass above', up: h.up, down: h.down }, h.T); await pause()
+    const c = closed(L, g); if (c) yield wish({ id: 'closed', name: 'Closed kitchen', note: 'Glass doors keep smoke and smell inside', up: c.up }, c.T)
+  } else if (room.type === 'living' || room.type === 'dining') {
+    yield wish({ id: 'plain', name: 'As it is', note: 'The usual places' }, copy(L)); await pause()
+    const a = set(L).items, b = arrange({ ...L, items: L.items.filter(kept) }, f, L.items.filter(i => kept(i) && faceAt(g, i) === f), true).items, w = where(L, a); if (b.some(i => /^(sofa|tvunit)/.test(i.kind) && !w.has(id + i.kind.slice(0, 3) + i.rot))) yield wish({ id: 'turned', name: 'Turned around', note: 'Sofa and TV on other walls', turned: true }, copy(L)); await pause()
+    const s = await study(L, g, id); if (s) yield wish({ id: 'study', name: 'With a study', note: 'A new wall and glass doors make a room to work in', up: s.up }, s.T)
+  }
+}
+/** Rooms with more than one way to use them. */
+export const wishful = (r: { type: string }) => ['bedroom', 'study', 'kitchen', 'living', 'dining'].includes(r.type)

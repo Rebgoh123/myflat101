@@ -33,7 +33,7 @@ export function fit(L: Level, id: string, at: number, kind: OpeningKind, want = 
 }
 /** Sets a new width, growing towards whichever side has room. */
 export function widen(L: Level, o: Opening, want: number) { const r = runAt(L, o.wall, o.at, 1, o.id); if (!r || away(r, o.at) > 0) return; const w = clamp(want, Math.min(LEAST[o.kind], r[1] - r[0]), r[1] - r[0]); o.w = w; o.at = clamp(o.at, r[0] + w / 2, r[1] - w / 2) }
-export const shape = (L: Level, o: Opening, kind: OpeningKind) => { o.kind = kind; o.sill = OPENING[kind].sill; o.h = kind === 'half' ? L.height - o.sill : Math.min(OPENING[kind].h, L.height - o.sill); if (kind !== 'window') delete o.panels }
+export const shape = (L: Level, o: Opening, kind: OpeningKind) => { o.kind = kind; o.sill = OPENING[kind].sill; o.h = kind === 'half' ? L.height - o.sill : Math.min(OPENING[kind].h, L.height - o.sill); if (kind !== 'window') delete o.panels; if (kind !== 'half') delete o.glass }
 
 /** The piece of wall that was clicked: from one joining wall to the next. */
 export function part(L: Level, id: string, at: number): [number, number] | null {

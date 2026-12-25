@@ -56,20 +56,21 @@ export function furnishRoom(level: Level, face: Face, kept: Item[] = [], /** An 
   const over = (it: Rect, kind: string, x = 0, extra: Partial<Item> = {}) => { const d = DEF[kind], p = local(it, x, -it.d / 2 + d.d / 2); if (!wins.some(w => overlap({ ...p, w: d.w, d: d.d + 20, rot: it.rot }, w))) put(kind, { ...p, rot: it.rot }, extra) }
 
   if (type === 'bedroom') {
-    const kinds = area > 13.5 ? ['bedK', 'bedQ', 'bedS'] : area > 8 ? ['bedQ', 'bedS'] : ['bedS']; let bed = null as Item | null
+    const want = face.room?.want, kinds = want === 'twin' || want === 'desk' && area < 10 ? ['bedS'] : want ? ['bedQ', 'bedS'] : area > 13.5 ? ['bedK', 'bedQ', 'bedS'] : area > 8 ? ['bedQ', 'bedS'] : ['bedS']; let bed = null as Item | null
     // Try every wall for every bed size, and keep the arrangement that also leaves room for a wardrobe.
     let top = -1e9, plan: Item[] = []
     for (const [rank, k] of kinds.entries()) for (const only of sides) {
       out.length = 0
       const b = wall(k, { clear: 45, quiet: true, test: (_r, s) => s === only, score: (s, t) => -(k === 'bedS' ? Math.min(t, s.L - t) : Math.abs(t - s.L / 2)) }); if (!b) continue
+      const two = want === 'twin' ? wall('bedS', { clear: 45, quiet: true, score: (s, t, r) => (s === only ? 60 : 0) + corner(s, t, r) }) : want === 'desk' ? [150, 130, 110].reduce<Item | null>((q, w) => q ?? wall('desk', { w, clear: 60, quiet: true, score: (s, t, r) => corner(s, t, r) + (s.win ? 30 : 0) }), null) : null
       const wd = wall('builtin', { w: 240, clear: 55, score: corner, quiet: true, extra: { h: H - 2 } }) ?? wall('builtin', { w: 190, clear: 55, score: corner, quiet: true, extra: { h: H - 2 } }) ?? wall('builtin', { w: 145, clear: 55, score: corner, quiet: true, extra: { h: H - 2 } }) ?? wall('wardrobe', { w: 95, clear: 50, score: corner, quiet: true })
-      const off = Math.abs((b.x - only.a.x) * only.u.x + (b.y - only.a.y) * only.u.y - only.L / 2), sc = -rank * 45 + (wd ? 60 + wd.w / 6 : 0) - (only.door ? 25 : 0) - (only.win ? 50 : 0) - (k === 'bedS' ? 0 : off * .5) - (oldBed === only.rot ? 150 : 0)
+      const off = Math.abs((b.x - only.a.x) * only.u.x + (b.y - only.a.y) * only.u.y - only.L / 2), sc = -rank * 45 + (wd ? 60 + wd.w / 6 : 0) - (only.door ? 25 : 0) - (only.win ? 50 : 0) + (two ? 140 : 0) - (k === 'bedS' ? 0 : off * .5) - (oldBed === only.rot ? 150 : 0)
       if (sc > top) { top = sc; plan = [...out]; bed = b }
     }
-    out.length = 0; out.push(...plan); if (bed && !plan.some(i => i.kind === 'wardrobe' || i.kind === 'builtin')) missed.push('wardrobe')
+    out.length = 0; out.push(...plan); if (bed && !plan.some(i => i.kind === 'wardrobe' || i.kind === 'builtin')) missed.push('wardrobe'); if (want && !plan.some(i => want === 'desk' ? i.kind === 'desk' : i.kind === 'bedS' && i !== bed)) missed.push(want === 'desk' ? 'desk' : 'second bed')
     if (bed) {
       let nights = 0; for (const x of bed.kind === 'bedS' ? [1] : [-1, 1]) { const d = DEF.night, r = { ...local(bed, x * (bed.w / 2 + d.w / 2 + 3), -bed.d / 2 + d.d / 2), w: d.w, d: d.d, rot: bed.rot }; const r2 = ok(r) ? r : null; if (r2) { put('night', r2); if (nights++) put('tablelamp', { ...r2, w: 28, d: 28 }); else { put('pampas', { ...local(r2, -x * 9, -7), rot: r2.rot }, { w: 32, d: 32, h: 46 }); put('bookstack', { ...local(r2, x * 8, 9), rot: r2.rot + 12 }) } } }
-      if (area > 8.5) { const dk = wall('desk', { w: 110, clear: 55, quiet: true, score: (s, t, r) => corner(s, t, r) + (s.win ? 30 : 0) }); if (dk) put('task', { ...local(dk, 0, dk.d / 2 + 12), rot: dk.rot + 180 }) }
+      { const dk = plan.find(i => i.kind === 'desk') ?? (want || area <= 8.5 ? null : wall('desk', { w: 110, clear: 55, quiet: true, score: (s, t, r) => corner(s, t, r) + (s.win ? 30 : 0) })); if (dk) put('task', { ...local(dk, 0, dk.d / 2 + 12), rot: dk.rot + 180 }) }
       const rd = DEF.rug, rp = local(bed, 0, bed.d * .2), rr = { ...rp, w: Math.min(rd.w, bed.w + 70), d: 170, rot: bed.rot }; if (inRoom(rr)) out.unshift({ id: uid(), kind: 'rug', h: rd.h, elev: 0, ...rr })
       over(bed, 'art', 0, { elev: 135, w: 90, h: 65 })
     } else missed.push('bed')

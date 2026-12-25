@@ -165,7 +165,7 @@ export class Engine {
     const w = o.w / 100, h = (top - o.sill) / 100, y = o.sill / 100, x = cx / 100, t = T / 100, pal = roomPalette(doc, room)
     const add = (m: THREE.Material, bw: number, bh: number, bd: number, px: number, py: number, pz: number, P: THREE.Object3D = G) => { const k = new THREE.Mesh(rbox(bw, bh, bd, .002), m); k.position.set(px, py, pz); k.castShadow = m !== glass(); k.receiveShadow = true; P.add(k); return k }
     if (o.kind === 'gap') return
-    if (o.kind === 'half') { add(roleMat('wood', pal.wood), w, .03, t + .03, x, y + .015, 0); return }
+    if (o.kind === 'half') { add(roleMat('wood', pal.wood), w, .03, t + .03, x, y + .015, 0); if (o.glass) { const fr = plain('#2c2e31', .45, .5), n = Math.max(1, Math.round(w / .8)), s = .03, H = h - .03; for (const z of [y + .03 + s / 2, y + h - s / 2]) add(fr, w, s, .04, x, z, 0); for (let i = 0; i <= n; i++) add(fr, s, H, .04, x - w / 2 + s / 2 + (w - s) * i / n, y + .03 + H / 2, 0); add(glass(), w - s, H - s * 2, .008, x, y + .03 + H / 2, 0) } return }
     if (o.kind === 'door') {
       const fr = roleMat('wood', o.color ?? pal.door), d = t + .02
       for (const s of [-1, 1]) add(fr, .035, h, d, x + s * (w / 2 - .0175), y + h / 2, 0); add(fr, w, .035, d, x, y + h - .0175, 0)
