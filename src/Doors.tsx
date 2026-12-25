@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import * as I from 'lucide-react'
 import { bends, canHole, curveMax, dropPart, fillHole, heights, isHole, join, LEAST, lines, makeHole, moveCurve, moveLine, moveRow, panelAt, panels, resize, setHeight, setLeaf, setWidth, slide, slides, splitSide, splitUp, squareEnd, widths, type Panel } from './carpentry'
 import { plan, sane, SHUT } from './make'
@@ -13,6 +13,7 @@ export function touched(it: Item | undefined, on: [number, number, number]) { co
 const NAME = { door: 'Door', drawer: 'Drawers', open: 'Shelves', fixed: 'Fixed' }
 const METALS = [['Black', '#2a2a2b'], ['Brass', '#a88748'], ['Steel', '#a9adb1'], ['White', '#efeeeb']]
 
+const racksOf = (p: Panel) => p.racks ?? Math.min(9, Math.max(0, Math.round((p.y1 - p.y0) / 36) - 1))
 /** What the front is made of, drawn as designers do: dashed lines meet at the hinge, and the bar is the handle. */
 export function Fronts({ it, on, pick }: { it: Item; on?: Panel | null; pick?: (at: [number, number]) => void }) {
   const Y = (y: number) => it.h - y, u = Math.max(it.w / 300, it.h / 260), same = (p: Panel) => !!on && on.x0 === p.x0 && on.y0 === p.y0
@@ -21,9 +22,9 @@ export function Fronts({ it, on, pick }: { it: Item; on?: Panel | null; pick?: (
       <rect x={p.x0} y={Y(p.y1)} width={w} height={h} />
       {(p.is === 'door' || p.deck < p.y1 - 1) && <><path className="swing" d={`M${z} ${Y(p.y1)}L${a} ${Y((up0 + p.y1) / 2)}L${z} ${Y(up0)}`} />{up0 > p.y0 && <line x1={p.x0} x2={p.x1} y1={Y(up0)} y2={Y(up0)} />}{!it.plain && (it.pull === 'knob' ? <circle className="knob" cx={gx} cy={Y(gy)} r={2.6 * u} /> : <line className="pull" x1={gx} x2={gx} y1={Y(gy - Math.min(15, h * .15))} y2={Y(gy + Math.min(15, h * .15))} />)}</>}
       {p.is === 'drawer' && Array.from({ length: p.n }, (_, k) => { const y = p.y0 + dk * (k + 1) / p.n, d = Math.min(7 * u, dk / p.n / 2); return <g key={k}>{k < p.n - 1 && <line x1={p.x0} x2={p.x1} y1={Y(y)} y2={Y(y)} />}{!it.plain && (it.pull === 'knob' ? <circle className="knob" cx={m} cy={Y(y - d)} r={2.6 * u} /> : <line className="pull" x1={m - w * .2} x2={m + w * .2} y1={Y(y - d)} y2={Y(y - d)} />)}</g> })}
-      {p.is === 'open' && Array.from({ length: Math.max(0, Math.round(h / 36) - 1) }, (_, k, A = Math.max(0, Math.round(h / 36) - 1)) => <line key={k} x1={p.x0} x2={p.x1} y1={Y(p.y0 + h * (k + 1) / (A + 1))} y2={Y(p.y0 + h * (k + 1) / (A + 1))} />)}
+      {p.is === 'open' && Array.from({ length: racksOf(p) }, (_, k, A = racksOf(p)) => <line key={k} x1={p.x0} x2={p.x1} y1={Y(p.y0 + h * (k + 1) / (A + 1))} y2={Y(p.y0 + h * (k + 1) / (A + 1))} />)}
       {same(p) && <rect className="ring" x={p.x0} y={Y(p.y1)} width={w} height={h} />}
-      {pick && !p.tiny && h > 22 * u && <text x={m} y={Y(p.y0 + Math.min(h * .14, 22 * u))} fontSize={Math.min(13 * u, w / 3.7)} strokeWidth={4 * u}>{p.is === 'open' && h < 54 ? 'Open' : NAME[p.is]}</text>}</g> })}</>
+      {pick && !p.tiny && h > 22 * u && <text x={m} y={Y(p.y0 + Math.min(h * .14, 22 * u))} fontSize={Math.min(13 * u, w / 3.7)} strokeWidth={4 * u}>{p.is === 'open' && !racksOf(p) ? 'Open' : NAME[p.is]}</text>}</g> })}</>
 }
 /** Every door in the home at once. */
 export function AllDoors() {
@@ -59,6 +60,8 @@ export function removePart(it: Item, p: Panel) {
 }
 /** The Delete key takes the picked door only, never the whole cupboard. */
 export function dropPicked() { const s = useStore.getState(), q = s.sel, it = q?.type === 'item' && q.leaf ? s.doc!.levels[s.level].items.find(i => i.id === q.id) : undefined, P = it && panels(it).filter(p => !p.tiny), p = it && it.kind === 'boxup' && it.front === 'doors' && !it.lock && panelAt(it, ...q!.leaf!); if (!p || P!.length < 2) return false; if (!removePart(it!, p)) s.say(p.curve ? 'To take off the curve, press Make this end straight.' : 'This part cannot go on its own. To remove the whole cupboard, use Remove at the bottom of the panel.'); return true }
+/** One small button with a picture. */
+const Act = ({ name, short, icon, bad, off, go }: { name: string; short: string; icon: ReactNode; bad?: boolean; off?: boolean; go: () => void }) => <button className={bad ? 'danger' : ''} aria-label={name} title={name} disabled={off} onClick={go}>{icon}<span>{short}</span></button>
 /** Everything about the doors of a box-up. Click one, then say what it is. */
 export function Doors({ it, up, at, pick }: { it: Item; up: Up; at?: [number, number]; pick: (at?: [number, number]) => void }) {
   const P = panels(it), on = at ? panelAt(it, ...at) : null, m = Math.max(it.w, it.h) * .01, set = (to: Parameters<typeof setLeaf>[2]) => up(i => setLeaf(i, on!, to)), some = P.some(p => p.is === 'door' || p.is === 'drawer'), box = useRef<HTMLDivElement>(null), above = !!on && on.is === 'drawer' && on.deck < on.y1 - 1, wide = on && widths(it, on), tall = on && heights(it, on), edit = useStore(s => s.edit), curved = bends(it)[0] + bends(it)[1], holes = !!it.cuts?.length, count = !holes || it.seams?.length ? lines(it).length + 1 : it.doors ?? Math.max(1, Math.round(it.w / 50))
@@ -70,27 +73,35 @@ export function Doors({ it, up, at, pick }: { it: Item; up: Up; at?: [number, nu
   /** The drawing never moves under the mouse. Only a click in the 3D view may bring it into sight. */
   const wrap = useRef<HTMLDivElement>(null), art = useRef<HTMLDivElement>(null), here = useRef(false), tap = (q?: [number, number]) => { here.current = true; pick(q) }, hole = !!on && isHole(it, on)
   useEffect(() => { const own = here.current, pane = wrap.current?.closest('.inspect'); here.current = false; if (!pane) return; const v = pane.getBoundingClientRect(), a = art.current!.getBoundingClientRect(); if (own) { if (a.top < v.top - 2) art.current!.scrollIntoView({ block: 'start' }); return } if (!at) return; const b = box.current?.getBoundingClientRect(); if (a.top < v.top - 2 || a.bottom > v.bottom || b && b.top > v.bottom - 150) wrap.current!.scrollIntoView({ block: 'start' }) }, [at?.join()])
-  return <><div className="opening" ref={wrap}><h3>What opens</h3><p className="note">Click a part to change it. Drag a dot to resize it.</p>
+  return <><div className={'opening' + (on ? ' one' : '')} ref={wrap}>
     <div className="art" ref={art}><svg className="doorset" viewBox={`${-m} ${-m} ${it.w + m * 2} ${it.h + m * 2}`} role="group" aria-label="The front of this cupboard"><Fronts it={it} on={on} pick={tap} /><Grips it={it} on={on} pick={tap} up={f => edit(l => f(l.items.find(i => i.id === it.id)!), { live: true })} /></svg></div>
-    {on && <div className="leafset" ref={box}><h3>{hole ? 'This hole' : on.curve ? 'The curved end' : 'This part'}, {Math.round(on.x1 - on.x0)} cm wide</h3>
-      <div className={'cards4 tall' + (on.curve ? ' three' : '')}>{([['door', 'Door', <I.DoorClosed size={20} />], ['drawer', 'Drawers', <I.Archive size={20} />], ['open', 'Shelves', <I.Rows3 size={20} />], ['fixed', 'Fixed panel', <I.Square size={20} />]] as const).filter(([k]) => !(on.curve && k === 'drawer')).map(([k, n, i]) => <button key={k} aria-pressed={on.is === k} onClick={() => set({ is: k })}>{i}<span>{hole && k === 'open' ? 'Open' : n}</span></button>)}</div>
-      {!hole && <button className="wide" disabled={!canHole(on)} onClick={() => size(i => { makeHole(i, on) }, q => Math.abs((q.x0 + q.x1 - on.x0 - on.x1) / 2) * 10 + (q.is === 'open' ? 0 : 500) + Math.abs(q.y0 + q.y1 - on.y0 - on.y1) / 2)}><I.SquareDashed size={17} />Make a hole in the middle</button>}
-      {on.is === 'fixed' && <p className="note">Does not open.</p>}
-      {on.is === 'drawer' && <Step id="lf-n" label="Drawers" unit="" by={1} v={on.n} min={1} max={8} on={n => set({ n: Math.round(n) })} />}{above && <p className="note">The space above the drawers gets a door.</p>}
-      {(on.is === 'door' || above) && <><div className="num"><span>{it.plain ? 'It opens from the' : 'Handle on the'}</span><div className="row two"><button aria-pressed={on.hinge === 'right'} onClick={() => set({ hinge: 'right' })}>Left</button><button aria-pressed={on.hinge === 'left'} onClick={() => set({ hinge: 'left' })}>Right</button></div></div>
-        {!on.curve && on.y1 - on.y0 > 80 && it.d > 32 && <div className="num"><span>Inside</span><div className="row two"><button aria-pressed={!on.rail} onClick={() => up(i => { setLeaf(i, on, { rail: false }); i.ajar = true })}>Shelves</button><button aria-pressed={on.rail} onClick={() => up(i => { setLeaf(i, on, { rail: true }); i.ajar = true })}>Hanging rail</button></div></div>}</>}
-      {(wide || tall || on.curve) && <h3>Its size</h3>}{!!on.curve && <Step id="lf-c" label="Width" by={5} v={on.x1 - on.x0} min={LEAST} max={Math.round(curveMax(it))} on={n => size(i => moveCurve(i, n), by)} />}{wide && wide.max > LEAST + 1 && <Step id="lf-w" label="Width" by={5} v={on.x1 - on.x0} min={LEAST} max={Math.round(wide.max)} on={n => size(i => setWidth(i, on, n), by)} />}{tall && <Step id="lf-h" label="Height" by={5} v={on.y1 - on.y0} min={LEAST} max={Math.round(tall.max)} on={n => size(i => setHeight(i, on, n), by)} />}{hole && <Step id="lf-y" label="Up from the bottom" by={5} v={on.y0} min={Math.round(slides(it, on)[0])} max={Math.round(slides(it, on)[1])} on={n => size(i => slide(i, on, n), by)} />}
-      {!hole && <div className={on.curve ? 'row one' : 'row two'}>{!on.curve && <button disabled={on.x1 - on.x0 < LEAST * 2 + 1} onClick={() => size(i => splitSide(i, on), by)}><I.Columns2 size={17} />Split in two</button>}<button disabled={on.y1 - on.y0 < LEAST * 3} onClick={() => size(i => splitUp(i, on), q => by(q) + (q.y0 > on.y0 + 1 ? 1 : 0))}><I.Rows2 size={17} />Top and bottom</button></div>}
-      {!hole && (wide || tall) && <div className={wide && tall ? 'row two' : 'row one'}>{wide && <button onClick={() => size(i => join(i, on, 'side'), by)}><I.TableCellsMerge size={17} />{tall ? 'Join ' : 'Join with the door on the '}{wide.right ? 'right' : 'left'}</button>}{tall && <button onClick={() => size(i => join(i, on, 'up'), by)}><I.TableCellsMerge size={17} />Join {tall.up ? 'above' : 'below'}</button>}</div>}
-      {(wide || tall) && <button className="danger" onClick={() => { here.current = true; removePart(it, on) }}><I.Trash2 size={16} />Remove this {hole ? 'hole' : on.is === 'door' ? 'door' : 'part'}</button>}
-      {!!on.curve && <button className="wide" onClick={() => size(i => squareEnd(i, on.curve as -1 | 1), by)}><I.Square size={17} />Make this end straight</button>}
-      <button className="wide" onClick={() => tap()}>Done with this part</button></div>}</div>
-    {some && <Opener it={it} up={up} what="everything" />}
+    {!on && <p className="note">Click a part to change it. Drag a dot to resize it.</p>}
+    {on && <div className="leafset" ref={box}><div className="leafhead"><h3>{hole ? 'This hole' : on.curve ? 'The curved end' : 'This part'}, {Math.round(on.x1 - on.x0)} cm wide</h3><button className="link" onClick={() => tap()}>Whole cupboard<I.ChevronRight size={16} /></button></div>
+      <div className={'cards4 kinds' + (on.curve ? ' three' : '')}>{([['door', 'Door', <I.DoorClosed size={18} />], ['drawer', 'Drawers', <I.Archive size={18} />], ['open', hole ? 'Open' : 'Shelves', <I.Rows3 size={18} />], ['fixed', 'Fixed', <I.Square size={18} />]] as const).filter(([k]) => !(on.curve && k === 'drawer')).map(([k, n, i]) => <button key={k} aria-pressed={on.is === k} onClick={() => set({ is: k })}>{i}<span>{n}</span></button>)}</div>
+      <div className={'pairs' + (on.is === 'drawer' && wide && tall ? ' trio' : '')}>
+        {on.curve ? <Step id="lf-c" label="Width" by={5} v={on.x1 - on.x0} min={LEAST} max={Math.round(curveMax(it))} on={n => size(i => moveCurve(i, n), by)} /> : wide && wide.max > LEAST + 1 && <Step id="lf-w" label="Width" by={5} v={on.x1 - on.x0} min={LEAST} max={Math.round(wide.max)} on={n => size(i => setWidth(i, on, n), by)} />}
+        {tall && <Step id="lf-h" label="Height" by={5} v={on.y1 - on.y0} min={LEAST} max={Math.round(tall.max)} on={n => size(i => setHeight(i, on, n), by)} />}
+        {hole && <Step id="lf-y" label="From the bottom" by={5} v={on.y0} min={Math.round(slides(it, on)[0])} max={Math.round(slides(it, on)[1])} on={n => size(i => slide(i, on, n), by)} />}
+        {on.is === 'open' && <Step id="lf-s" label="Shelves inside" unit="" by={1} v={racksOf(on)} min={0} max={Math.min(9, Math.max(0, Math.floor((on.y1 - on.y0) / 15) - 1))} on={n => set({ racks: Math.round(n) })} />}
+        {on.is === 'drawer' && <Step id="lf-n" label="Drawers" unit="" by={1} v={on.n} min={1} max={8} on={n => set({ n: Math.round(n) })} />}
+        {(on.is === 'door' || above) && <div className="num"><span>{it.plain ? 'It opens from the' : 'Handle on the'}</span><div className="row two"><button aria-pressed={on.hinge === 'right'} onClick={() => set({ hinge: 'right' })}>Left</button><button aria-pressed={on.hinge === 'left'} onClick={() => set({ hinge: 'left' })}>Right</button></div></div>}
+        {(on.is === 'door' || above) && !on.curve && on.y1 - on.y0 > 80 && it.d > 32 && <div className="num"><span>Inside</span><div className="row two"><button aria-pressed={!on.rail} onClick={() => up(i => { setLeaf(i, on, { rail: false }); i.ajar = true })}>Shelves</button><button aria-label="Hanging rail" aria-pressed={on.rail} onClick={() => up(i => { setLeaf(i, on, { rail: true }); i.ajar = true })}>Rail</button></div></div>}
+      </div>
+      <div className="acts">
+        {!hole && <Act name="Make a hole in the middle" short="Hole" icon={<I.SquareDashed size={18} />} off={!canHole(on)} go={() => size(i => { makeHole(i, on) }, q => Math.abs((q.x0 + q.x1 - on.x0 - on.x1) / 2) * 10 + (q.is === 'open' ? 0 : 500) + Math.abs(q.y0 + q.y1 - on.y0 - on.y1) / 2)} />}
+        {!hole && !on.curve && <Act name="Split in two" short="Split" icon={<I.Columns2 size={18} />} off={on.x1 - on.x0 < LEAST * 2 + 1} go={() => size(i => splitSide(i, on), by)} />}
+        {!hole && <Act name="Top and bottom" short="Top and bottom" icon={<I.Rows2 size={18} />} off={on.y1 - on.y0 < LEAST * 3} go={() => size(i => splitUp(i, on), q => by(q) + (q.y0 > on.y0 + 1 ? 1 : 0))} />}
+        {!hole && wide && <Act name={`Join with the door on the ${wide.right ? 'right' : 'left'}`} short={`Join ${wide.right ? 'right' : 'left'}`} icon={<I.TableCellsMerge size={18} />} go={() => size(i => join(i, on, 'side'), by)} />}
+        {!hole && tall && <Act name={`Join ${tall.up ? 'above' : 'below'}`} short={`Join ${tall.up ? 'above' : 'below'}`} icon={<I.TableCellsMerge size={18} />} go={() => size(i => join(i, on, 'up'), by)} />}
+        {!!on.curve && <Act name="Make this end straight" short="Straight end" icon={<I.Square size={18} />} go={() => size(i => squareEnd(i, on.curve as -1 | 1), by)} />}
+        {(wide || tall) && <Act name={`Remove this ${hole ? 'hole' : on.is === 'door' ? 'door' : 'part'}`} short={`Remove ${hole ? 'hole' : on.is === 'door' ? 'door' : 'part'}`} icon={<I.Trash2 size={18} />} bad go={() => { here.current = true; removePart(it, on) }} />}
+      </div></div>}</div>
+    {!on && <>{some && <Opener it={it} up={up} what="everything" />}
     {some && <><h3>Handles</h3><div className="chips">{([['bar', 'Bars'], ['knob', 'Knobs'], ['none', 'None']] as const).map(([k, n]) => <button key={k} aria-pressed={(it.plain ? 'none' : it.pull ?? 'bar') === k} onClick={() => up(i => { delete i.plain; delete i.pull; if (k === 'none') i.plain = true; if (k === 'knob') i.pull = 'knob' })}>{n}</button>)}</div>
       {it.plain ? <p className="note">Push a door to open it.</p> : <div className="woods">{METALS.map(([n, c]) => <button key={c} aria-pressed={it.color2 === c} onClick={() => up(i => { i.color2 = c })}><i style={{ background: c }} /><span>{n}</span></button>)}</div>}</>}
     <Step id="bx-n" label="Doors across" unit="" by={1} v={count} min={1} max={Math.max(1, Math.floor((it.w - curved) / 20))} on={n => even(Math.round(n))} />
     {!!(it.seams?.length || it.rows?.length) && <button className="wide" onClick={() => even(count)}><I.Equal size={17} />Make all doors the same size</button>}
-    <Step id="bx-t" label="Separate row along the top, 0 for none" by={5} v={it.top ?? 0} min={0} max={Math.max(0, it.h - 60)} on={n => up(i => { if (n < 10) delete i.top; else i.top = n })} /></>
+    <Step id="bx-t" label="Separate row along the top, 0 for none" by={5} v={it.top ?? 0} min={0} max={Math.max(0, it.h - 60)} on={n => up(i => { if (n < 10) delete i.top; else i.top = n })} /></>}</>
 }
 /** The quick choices for furniture made of sections; the rest is in its design. */
 export function OwnDoors({ it, up }: { it: Item; up: Up }) {
