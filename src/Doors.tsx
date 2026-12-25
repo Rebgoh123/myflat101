@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import * as I from 'lucide-react'
-import { bends, heights, join, LEAST, lines, moveLine, moveRow, panelAt, panels, setHeight, setLeaf, setWidth, splitSide, splitUp, widths, type Panel } from './carpentry'
+import { bends, dropPart, heights, join, LEAST, lines, moveLine, moveRow, panelAt, panels, setHeight, setLeaf, setWidth, splitSide, splitUp, widths, type Panel } from './carpentry'
 import { plan, sane, SHUT } from './make'
 import type { Item } from './model'
 import { Step } from './App'
@@ -49,6 +49,13 @@ function Grips({ it, up, moved }: { it: Item; up: (f: (i: Item) => void) => void
   return <>{lines(it).map((x, i) => { const Q = P.filter(p => Math.abs(p.x1 - x) < .2), y0 = Math.min(...Q.map(p => p.y0)), y1 = Math.max(...Q.map(p => p.y1)); return <g key={'x' + i} className="grip x" onPointerDown={drag(null, x)} aria-label={`Line ${i + 1} between doors`}><line x1={x} x2={x} y1={Y(y1)} y2={Y(y0)} strokeWidth={9 * u} /><circle cx={x} cy={Y(y1 - Math.min(24 * u, (y1 - y0) / 2))} r={5 * u} /></g> })}
     {it.rows?.map((r, i) => { const p = P.find(p => Math.abs(p.y1 - r.y) < .2 && r.x * it.w > p.x0 && r.x * it.w < p.x1); return p && <g key={'y' + i} className="grip y" onPointerDown={drag(i, r.y)} aria-label={`Level line ${i + 1}`}><line x1={p.x0 + 5 * u} x2={p.x1 - 5 * u} y1={Y(r.y)} y2={Y(r.y)} strokeWidth={9 * u} /><circle cx={(p.x0 + p.x1) / 2} cy={Y(r.y)} r={5 * u} /></g> })}</>
 }
+/** Takes a door out of a cupboard. False when there is nothing beside it to fill the space. */
+export function removePart(it: Item, p: Panel) {
+  const s = useStore.getState(), c = structuredClone(it); if (!dropPart(c, p)) return false
+  s.edit(l => { const i = l.items.find(i => i.id === it.id)!; for (const k of ['seams', 'span', 'rows', 'leaves', 'doors'] as const) if (c[k] === undefined) delete i[k]; else (i as any)[k] = c[k] }); s.set({ sel: { type: 'item', id: it.id } }); s.say(`${p.is === 'door' ? 'Door' : 'Part'} removed. The one next to it fills the space.`, true); return true
+}
+/** The Delete key takes the picked door only, never the whole cupboard. */
+export function dropPicked() { const s = useStore.getState(), q = s.sel, it = q?.type === 'item' && q.leaf ? s.doc!.levels[s.level].items.find(i => i.id === q.id) : undefined, P = it && panels(it).filter(p => !p.tiny), p = it && it.kind === 'boxup' && it.front === 'doors' && !it.lock && panelAt(it, ...q!.leaf!); if (!p || P!.length < 2) return false; if (!removePart(it!, p)) s.say(p.curve ? 'To take off the curved end, set Curved ends to None.' : 'This part cannot go on its own. To remove the whole cupboard, use Remove at the bottom of the panel.'); return true }
 /** Everything about the doors of a box-up. Click one, then say what it is. */
 export function Doors({ it, up, at, pick }: { it: Item; up: Up; at?: [number, number]; pick: (at?: [number, number]) => void }) {
   const P = panels(it), on = at ? panelAt(it, ...at) : null, m = Math.max(it.w, it.h) * .01, set = (to: Parameters<typeof setLeaf>[2]) => up(i => setLeaf(i, on!, to)), some = P.some(p => p.is === 'door' || p.is === 'drawer'), loose = P.filter(p => p.curve && !p.tiny && p.is === 'fixed').length > 0, box = useRef<HTMLDivElement>(null), above = !!on && on.is === 'drawer' && on.deck < on.y1 - 1, wide = on && widths(it, on), tall = on && heights(it, on), edit = useStore(s => s.edit), curved = bends(it)[0] + bends(it)[1], holes = !!it.cuts?.length, count = !holes || it.seams?.length ? lines(it).length + 1 : it.doors ?? Math.max(1, Math.round(it.w / 50))
@@ -70,6 +77,7 @@ export function Doors({ it, up, at, pick }: { it: Item; up: Up; at?: [number, nu
       {(wide || tall) && <h3>Its size</h3>}{wide && wide.max > LEAST + 1 && <Step id="lf-w" label="Width" by={5} v={on.x1 - on.x0} min={LEAST} max={Math.round(wide.max)} on={n => size(i => setWidth(i, on, n), by)} />}{tall && <Step id="lf-h" label="Height" by={5} v={on.y1 - on.y0} min={LEAST} max={Math.round(tall.max)} on={n => size(i => setHeight(i, on, n), by)} />}
       {!on.curve && <div className="row two"><button disabled={on.x1 - on.x0 < LEAST * 2 + 1} onClick={() => size(i => splitSide(i, on), by)}><I.Columns2 size={17} />Split in two</button><button disabled={on.y1 - on.y0 < LEAST * 3} onClick={() => size(i => splitUp(i, on), q => by(q) + (q.y0 > on.y0 + 1 ? 1 : 0))}><I.Rows2 size={17} />Top and bottom</button></div>}
       {(wide || tall) && <div className={wide && tall ? 'row two' : 'row one'}>{wide && <button onClick={() => size(i => join(i, on, 'side'), by)}><I.TableCellsMerge size={17} />{tall ? 'Join ' : 'Join with the door on the '}{wide.right ? 'right' : 'left'}</button>}{tall && <button onClick={() => size(i => join(i, on, 'up'), by)}><I.TableCellsMerge size={17} />Join {tall.up ? 'above' : 'below'}</button>}</div>}
+      {!on.curve && (wide || tall) && <button className="danger" onClick={() => removePart(it, on)}><I.Trash2 size={16} />Remove this {on.is === 'door' ? 'door' : 'part'}</button>}
       <button className="wide" onClick={() => pick()}>Done with this part</button></div>}
     {some && <Opener it={it} up={up} what="everything" />}
     {some && <><h3>Handles</h3><div className="chips">{([['bar', 'Bars'], ['knob', 'Knobs'], ['none', 'None']] as const).map(([k, n]) => <button key={k} aria-pressed={(it.plain ? 'none' : it.pull ?? 'bar') === k} onClick={() => up(i => { delete i.plain; delete i.pull; if (k === 'none') i.plain = true; if (k === 'knob') i.pull = 'knob' })}>{n}</button>)}</div>

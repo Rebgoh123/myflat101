@@ -6,7 +6,7 @@ import { FULL, keep, saveNow, deleteDoc, listDocs, newDoc, readDoc, saveDoc, use
 import { Guard } from './Guard'
 import { isOuter, blockers, clash, fit, join, pair, panes, LEAST, part, shape, widen, crooked, match, thicker } from './walls'
 import { BoxShape, Covers } from './BoxUp'
-import { AllDoors, Doors, OwnDoors, ReadyDoors, touched } from './Doors'
+import { AllDoors, Doors, dropPicked, OwnDoors, ReadyDoors, touched } from './Doors'
 import { bends, stick, wallOf } from './carpentry'
 import { project, overlap, wardrobe, analyse, bounds, clamp, dist, emptyLevel, faceAt, isWet, metres, OPENING, roomSize, roomFloor, ROOM_TYPES, snapToWalls, uid, type Doc, type FloorKind, type Front, type Level, type OpeningKind, type Palette, type RoomType } from './model'
 import { STYLES, SWATCHES } from './styles'
@@ -121,7 +121,7 @@ function Editor() {
     if (/INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName) && !/range|checkbox/.test((e.target as HTMLInputElement).type) || document.querySelector('dialog[open]')) return
     const k = e.key.toLowerCase(), c = e.metaKey || e.ctrlKey, st = useStore.getState()
     if (c && k === 'z') { e.preventDefault(); e.shiftKey ? st.redo() : st.undo() } else if (c && k === 'y') { e.preventDefault(); st.redo() } else if (c && k === 'd') { e.preventDefault(); st.duplicate() }
-    else if (k === 'delete' || k === 'backspace') { e.preventDefault(); st.remove() } else if (st.view !== 'walk' && !c) {
+    else if (k === 'delete' || k === 'backspace') { e.preventDefault(); if (!dropPicked()) st.remove() } else if (st.view !== 'walk' && !c) {
       if (st.sel?.type === 'item' && (k === 'r' || k.startsWith('arrow')) && st.doc?.levels[st.level].items.find(i => i.id === st.sel!.id)?.lock) st.say('This piece is fixed in place.')
       else if (k === 'r' && st.sel?.type === 'item') st.edit(l => { const it = l.items.find(i => i.id === st.sel!.id)!; it.rot = (it.rot + (e.shiftKey ? 315 : 45)) % 360 })
       else if (k.startsWith('arrow') && st.sel?.type === 'item') { e.preventDefault(); const n = e.shiftKey ? 10 : 1; st.edit(l => { const it = l.items.find(i => i.id === st.sel!.id)!; it.x += k === 'arrowright' ? n : k === 'arrowleft' ? -n : 0; it.y += k === 'arrowdown' ? n : k === 'arrowup' ? -n : 0 }, { live: e.repeat }) }
