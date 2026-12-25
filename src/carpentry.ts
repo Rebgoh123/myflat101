@@ -1,0 +1,112 @@
+import { clamp, corners, dist, faceAt, overlap, uid, type Cut, type Graph, type Item, type Level, type Pt } from './model'
+import { runs, type Run } from './faces'
+import { DEF } from './catalog'
+
+/** Openings of a box-up, kept inside it. Centimetres from its bottom left, seen from the front. */
+export function cutsOf(it: Pick<Item, 'w' | 'h' | 'cuts'>): Cut[] {
+  if (!Array.isArray(it.cuts)) return []
+  return it.cuts.filter(c => c && [c.x, c.y, c.w, c.h].every(Number.isFinite)).map(c => { const w = clamp(c.w, 5, it.w), h = clamp(c.h, 5, it.h); return { ...c, w, h, x: clamp(c.x, 0, it.w - w), y: clamp(c.y, 0, it.h - h) } })
+}
+export type Cell = { x0: number; x1: number; y0: number; y1: number }
+/** What is left of a W by H front once the openings are taken out, as upright blocks. */
+export function cells(W: number, H: number, cuts: Cell[]): Cell[] {
+  const X = [...new Set([0, W, ...cuts.flatMap(c => [c.x0, c.x1])])].sort((a, b) => a - b).filter((x, i, A) => !i || x - A[i - 1] > 1e-4), out: Cell[] = []; let was: Cell[] = []
+  for (let i = 1; i < X.length; i++) {
+    const m = (X[i] + X[i - 1]) / 2, now: Cell[] = []; let y = 0
+    for (const c of cuts.filter(c => c.x0 < m && c.x1 > m).sort((a, b) => a.y0 - b.y0)) { if (c.y0 > y + 1e-4) now.push({ x0: X[i - 1], x1: X[i], y0: y, y1: c.y0 }); y = Math.max(y, c.y1) }
+    if (y < H - 1e-4) now.push({ x0: X[i - 1], x1: X[i], y0: y, y1: H })
+    was = now.map(c => { const k = was.find(w => Math.abs(w.y0 - c.y0) + Math.abs(w.y1 - c.y1) < 1e-4); if (k) { k.x1 = c.x1; return k } out.push(c); return c })
+  }
+  return out
+}
+export const clash = (cuts: Cut[], c: Cut) => cuts.some(k => k.id !== c.id && k.x < c.x + c.w - .1 && c.x < k.x + k.w - .1 && k.y < c.y + c.h - .1 && c.y < k.y + k.h - .1)
+
+/** Rounded front corners, as a radius for each end. */
+export function bends(it: Pick<Item, 'w' | 'd' | 'curve' | 'bend'>): [number, number] { if (it.bend === 0) return [0, 0]; const r = clamp(it.bend ?? 18, 2, Math.min(it.d, it.w / 2)); return [it.curve === 'left' || it.curve === 'both' ? r : 0, it.curve === 'right' || it.curve === 'both' ? r : 0] }
+type Make = (W: number, H: number) => Omit<Cut, 'id'>[]
+const r5 = (n: number) => Math.round(n / 5) * 5, mid = (W: number, w: number) => (W - w) / 2
+/** Ready shapes, sized to the box-up they are used on. */
+export const SHAPES: { id: string; name: string; make: Make; /** Also changes the box-up itself. */ dress?: Partial<Item> }[] = [
+  { id: 'plain', name: 'Plain', make: () => [] },
+  // Plain wood with a display gap at eye level that opens round its curved end.
+  { id: 'curve', name: 'Curved display', make: (W, H) => { const w = r5(clamp(W * .4, 40, 110)), y = r5(H * .4); return [{ x: W - w, y, w, h: r5(H * .19) }] }, dress: { front: 'panel', grain: true, color: '#7c4632', curve: 'right', bend: 18 } },
+  { id: 'niche', name: 'Niche', make: (W, H) => { const w = r5(W * .6), h = r5(H * .2); return [{ x: mid(W, w), y: r5(H * .42), w, h, light: true }] } },
+  { id: 'tv', name: 'TV wall', make: (W, H) => { const w = r5(Math.min(190, W * .72)), h = r5(Math.min(115, H * .45)); return [{ x: mid(W, w), y: r5(H * .22), w, h, light: true, tone: 'wood' }] } },
+  { id: 'display', name: 'Display', make: (W, H) => { const w = r5(Math.max(25, Math.min(60, W * .3))); return [{ x: W - w - Math.min(10, W * .05), y: r5(H * .15), w, h: r5(H * .7), shelves: 3, light: true, tone: 'wood' }] } },
+  { id: 'arch', name: 'Arch', make: (W, H) => { const w = r5(Math.min(90, W * .6)); return [{ x: mid(W, w), y: r5(H * .3), w, h: r5(H * .5), shape: 'arch', light: true, shelves: 2 }] } },
+  { id: 'desk', name: 'Desk', make: (W, H) => { const w = r5(Math.min(140, W * .7)), k = Math.min(73, H * .3); return [{ x: mid(W, w), y: 0, w, h: k }, { x: mid(W, w), y: k + 3, w, h: r5(H * .25), light: true, tone: 'wood' }] } },
+  { id: 'l', name: 'L shape', make: (W, H) => { const w = r5(W * .5), y = r5(H * .35); return [{ x: W - w, y, w, h: H - y, through: true }] } },
+  { id: 'door', name: 'Walk through', make: (W, H) => { const w = Math.min(90, W * .7); return [{ x: mid(W, w), y: 0, w, h: Math.min(210, H * .85), through: true }] } },
+]
+/** Uses a ready shape. One made for the end of a wall goes on the end that is free. */
+export function shapeUp(i: Item, id: string, left = false) {
+  const s = SHAPES.find(s => s.id === id)!; i.cuts = s.make(i.w, i.h).map(c => ({ ...c, id: uid(), ...(left && s.dress?.curve ? { x: i.w - c.x - c.w } : {}) }))
+  if (s.dress) { Object.assign(i, s.dress); if (left && s.dress.curve) i.curve = 'left' }
+}
+/** The first free place for one more opening. */
+export function another(it: Item, through?: boolean): Cut | null {
+  const cuts = cutsOf(it)
+  for (const [a, b] of [[60, 40], [40, 30], [25, 25], [12, 12]]) { const w = Math.min(a, it.w), h = Math.min(b, it.h), S: Cut[] = []; for (let y = 0; y <= it.h - h; y += 5) for (let x = 0; x <= it.w - w; x += 5) S.push({ id: uid(), x, y, w, h, ...(through ? { through } : {}) }); const ok = S.filter(c => !clash(cuts, c) && (cuts.length === 0 || !clash(cuts, { ...c, x: c.x - 3, y: c.y - 3, w: w + 6, h: h + 6 }))).sort((p, q) => Math.hypot(p.x + w / 2 - it.w / 2, p.y + h / 2 - it.h * .52) - Math.hypot(q.x + w / 2 - it.w / 2, q.y + h / 2 - it.h * .52)); if (ok[0]) return ok[0] }
+  return null
+}
+
+type Wide = Run & { /** Ends with nothing beside them, where a wall simply stops. */ free: [boolean, boolean] }
+const wide = new WeakMap<Run, Wide>()
+/** A wall face to where the wall itself really stops. A line that only divides a room into areas does not shorten it. */
+export function reach(L: Level, g: Graph, r: Run): Wide {
+  const had = wide.get(r); if (had) return had
+  const W = L.walls.filter(w => !w.open).map(w => { const l = dist(w.a, w.b) || 1, u = { x: (w.b.x - w.a.x) / l, y: (w.b.y - w.a.y) / l }, end = (p: Pt) => Math.max(0, ...L.walls.filter(k => k !== w && !k.open && (dist(k.a, p) < 3 || dist(k.b, p) < 3) && Math.abs(((k.b.x - k.a.x) * u.x + (k.b.y - k.a.y) * u.y) / (dist(k.a, k.b) || 1)) < .3).map(k => k.t / 2)); return { w, l, u, a: end(w.a), b: end(w.b) } })
+  const solid = (p: Pt) => W.some(({ w, l, u, a, b }) => { const x = p.x - w.a.x, y = p.y - w.a.y, s = x * u.x + y * u.y; return s > -a - .01 && s < l + b + .01 && Math.abs(-x * u.y + y * u.x) < w.t / 2 })
+  const at = (o: Pt, s: number, k: number, n: number) => ({ x: o.x + r.r.x * s * k + r.n.x * n, y: o.y + r.r.y * s * k + r.n.y * n }), go = (o: Pt, s: number) => { let k = 0; while (k < 1500 && solid(at(o, s, k + .5, -1)) && !solid(at(o, s, k + .5, 2))) k += .5; return k }
+  const p = go(r.a, -1), q = go(r.b, 1), a = at(r.a, -1, p, 0), b = at(r.b, 1, q, 0)
+  const out: Wide = { ...r, a, b, len: r.len + p + q, holes: [], free: [!solid(at(a, -1, 3, 4)), !solid(at(b, 1, 3, 4))] }
+  // Doors and windows along all of it, including the stretches that belong to the next area.
+  for (const f of g.faces) for (const k of runs(L, g, f)) if (k.n.x * r.n.x + k.n.y * r.n.y > .99 && Math.abs((k.a.x - a.x) * r.n.x + (k.a.y - a.y) * r.n.y) < 3) { const o = along(out, k.a); if (o < out.len - 1 && o + k.len > 1) for (const h of k.holes) if (h.kind !== 'open' && !out.holes.some(q => q.kind === h.kind && Math.abs(q.x0 - h.x0 - o) < 3)) out.holes.push({ ...h, x0: Math.max(0, h.x0 + o), x1: Math.min(out.len, h.x1 + o) }) }
+  wide.set(r, out); return out
+}
+const walls = (L: Level, g: Graph, f: Parameters<typeof runs>[2]) => runs(L, g, f).map(r => reach(L, g, r))
+const DOORS = ['door', 'sliding', 'open']
+const angle = (r: Run) => (Math.round((Math.atan2(-r.n.x, r.n.y) * 18000) / Math.PI) / 100 + 360) % 360
+const along = (r: Run, p: Pt) => (p.x - r.a.x) * r.r.x + (p.y - r.a.y) * r.r.y
+const place = (r: Run, x: number, w: number, d: number) => ({ x: r.a.x + r.r.x * x + r.n.x * (d / 2 + .2), y: r.a.y + r.r.y * x + r.n.y * (d / 2 + .2), rot: angle(r), w })
+const turned = (it: Pick<Item, 'rot'>, r: Run) => Math.abs(((it.rot - angle(r) + 540) % 360) - 180) < 2
+/** The wall a box-up stands against, and where along it. */
+export function wallOf(L: Level, g: Graph, it: Item): { run: Wide; at: number } | null {
+  if (it.loose) return null; const own = faceAt(g, it)
+  const q = [...g.faces].sort((a, b) => +(b === own) - +(a === own)).flatMap(f => walls(L, g, f)).filter(r => turned(it, r)).map(r => ({ run: r, at: along(r, it), off: Math.abs((it.x - r.a.x) * r.n.x + (it.y - r.a.y) * r.n.y - it.d / 2) })).filter(q => q.off < 4 && q.at > -2 && q.at < q.run.len + 2).sort((a, b) => a.off - b.off)[0]
+  return q ?? null
+}
+/** Puts a box-up flat on the nearest wall, facing the room. It slides along, clicks into corners, and is never wider than the wall. */
+export function stick(L: Level, g: Graph, it: Item, p: Pt = it): Pick<Item, 'x' | 'y' | 'rot' | 'w'> {
+  const f = faceAt(g, p) ?? faceAt(g, it), same = { x: p.x, y: p.y, rot: it.rot, w: it.w }; if (it.loose || !f) return same
+  const far = (r: Run) => { const x = clamp(along(r, p), 0, r.len), q = { x: r.a.x + r.r.x * x, y: r.a.y + r.r.y * x }; return dist(p, q) - (turned(it, r) ? 15 : 0) }
+  const r = walls(L, g, f).filter(r => r.len >= 20 && !r.holes.some(h => h.kind === 'open' && h.x1 - h.x0 > r.len - 20)).sort((a, b) => far(a) - far(b))[0]; if (!r) return same
+  const w = Math.min(it.w, r.len), marks = [0, r.len, ...r.holes.flatMap(h => [h.x0, h.x1])]
+  for (const i of L.items) if (i.id !== it.id && i.h > 60 && !DEF[i.kind].flat && !DEF[i.kind].lamp && i.elev < it.elev + it.h) { const C = corners(i), n = C.map(c => (c.x - r.a.x) * r.n.x + (c.y - r.a.y) * r.n.y), x = C.map(c => along(r, c)); if (Math.min(...n) < 12 && Math.max(...n) > 2) marks.push(Math.min(...x), Math.max(...x)) }
+  let x = clamp(along(r, p), w / 2, r.len - w / 2), best = 9, to = x
+  for (const m of marks) for (const s of [-1, 1]) { const q = m + (s * w) / 2, d = Math.abs(q - x); if (d < best && q >= w / 2 - .1 && q <= r.len - w / 2 + .1) { best = d; to = q } }
+  return place(r, to, w, it.d)
+}
+/** The clear stretch of wall round a point: from corner to corner, or up to a doorway. */
+export function stretch(r: Run, x: number, w = 0): [number, number] {
+  let a = 0, b = r.len; for (const h of r.holes) if (DOORS.includes(h.kind) && !h.shut && !(w && h.x1 > x - w / 2 + 5 && h.x0 < x + w / 2 - 5)) { if (h.x1 <= x + .5) a = Math.max(a, h.x1); else if (h.x0 >= x - .5) b = Math.min(b, h.x0); else return [0, r.len] } return [a, b]
+}
+/** Where a piece of this size lands when someone points at a wall. */
+export function onWall(L: Level, g: Graph, run: Run, x: number, w: number, d: number) { const had = run; run = reach(L, g, run); x += dist(run.a, had.a); const [a, b] = stretch(run, clamp(x, 0, run.len)), W = Math.min(w, b - a), at = clamp(x, a + W / 2, b - W / 2); return place(run, at, W, d) }
+/** A place for a new box-up: the longest clear stretch of wall in a room. */
+export function openWall(L: Level, g: Graph, p: Pt, w: number, d: number) {
+  const f = faceAt(g, p); if (!f) return null; let best: { s: number; v: ReturnType<typeof place> } | null = null
+  for (const r of walls(L, g, f)) { const e = [0, r.len, ...r.holes.filter(h => DOORS.includes(h.kind)).flatMap(h => [h.x0, h.x1])].sort((a, b) => a - b)
+    for (let i = 1; i < e.length; i++) { const m = (e[i] + e[i - 1]) / 2, n = e[i] - e[i - 1]; if (n < 40 || r.holes.some(h => DOORS.includes(h.kind) && h.x0 < m && h.x1 > m)) continue; const k = Math.min(w, n), glazed = r.holes.some(h => h.kind === 'window' && h.x0 < e[i] && h.x1 > e[i - 1])
+      for (const x of [m, e[i - 1] + k / 2, e[i] - k / 2]) { const v = place(r, x, k, d), hit = L.items.filter(i => !DEF[i.kind].flat && !DEF[i.kind].lamp && overlap({ ...v, d }, i)), s = Math.min(n, 400) - hit.length * 160 - (hit.some(i => i.lock || i.kind === 'boxup') ? 2000 : 0) - (glazed ? 300 : 0) - (x === m ? 0 : 5); if (!best || s > best.s) best = { s, v } } } }
+  return best?.v ?? null
+}
+export const onRun = place
+/** Doors and windows this box-up hides and has no opening for. */
+export function hides(it: Item, run: Run, at: number): Cut | null {
+  const cuts = cutsOf(it), x = at - it.w / 2
+  for (const h of run.holes) { if (h.kind === 'open' || h.kind === 'half' || h.shut) continue; const c: Cut = { id: uid(), x: Math.max(0, h.x0 - x), y: Math.max(0, h.y0 - it.elev), w: 0, h: 0, through: true }; c.w = Math.min(it.w, h.x1 - x) - c.x; c.h = Math.min(it.h, h.y1 - it.elev) - c.y; if (c.w > 10 && c.h > 10 && !clash(cuts, c)) return c }
+  return null
+}
+/** Whether you can walk through a box-up here. */
+export const gapAt = (it: Item, x: number, pad: number) => cutsOf(it).some(c => c.through && c.y + it.elev < 5 && c.h > 180 && x > c.x - it.w / 2 + pad && x < c.x + c.w - it.w / 2 - pad)
