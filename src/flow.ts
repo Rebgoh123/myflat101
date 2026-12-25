@@ -1,9 +1,9 @@
 import { create } from 'zustand'
-import type { Pt } from './model'
+import { analyse, faceAt, type Pt } from './model'
 import { useStore } from './store'
 
 /** Which question the left side is asking. */
-export type At = 'home' | 'wall' | 'newwall' | 'carp' | 'shape' | 'place' | 'ceil' | 'ceil2' | 'paint' | 'floor' | 'walls' | 'onewall' | 'joinery' | 'doors' | 'furn' | 'furn2' | 'photo' | 'more' | 'done'
+export type At = 'home' | 'start' | 'theme' | 'wall' | 'newwall' | 'carp' | 'shape' | 'place' | 'ceil' | 'ceil2' | 'paint' | 'floor' | 'walls' | 'onewall' | 'joinery' | 'doors' | 'furn' | 'furn2' | 'more' | 'done'
 export type Build = 'wardrobe' | 'tvwall' | 'cabinet' | 'boxup' | 'conceal'
 export type Curve = 'left' | 'right' | 'both'
 export type Gap = { a: Pt; b: Pt; t: number; /** Something stands at this end to build against. */ held: [boolean, boolean] }
@@ -12,7 +12,7 @@ export const useFlow = create<Flow>(() => ({ at: 'home', hist: [], room: null, s
 /** Screens that wait for a click on the plan or in 3D. */
 export const WAITS: Partial<Record<At, string>> = { wall: 'Click a green wall', place: 'Click where it goes', ceil: 'Click a room', furn: 'Click a room', onewall: 'Click the wall to change' }
 /** What the picture shows when a screen opens, so the thing being asked about is always in view. */
-const VIEW: Partial<Record<At, 'plan' | '3d'>> = { wall: 'plan', newwall: 'plan', place: 'plan', ceil: 'plan', furn: 'plan', onewall: '3d', floor: '3d', walls: '3d', joinery: '3d', doors: '3d', furn2: '3d' }
+const VIEW: Partial<Record<At, 'plan' | '3d'>> = { wall: 'plan', newwall: 'plan', place: 'plan', ceil: 'plan', furn: 'plan', onewall: '3d', floor: '3d', walls: '3d', joinery: '3d', doors: '3d', furn2: '3d', start: '3d', theme: '3d' }
 /** Set when a screen switched to the plan by itself, so leaving it can switch back. */
 let lent = false
 /** The time of day before the ceiling screen, so looking at hidden lights does not leave the home in the dark. */
@@ -21,7 +21,7 @@ const arrive = (at: At, p: Partial<Flow>) => {
   useFlow.setState({ close: false }); const s = useStore.getState(), v = VIEW[at] ?? (lent && s.view === 'plan' && (at === 'home' || at === 'carp' || at === 'shape') ? '3d' : undefined), room = p.room === undefined ? useFlow.getState().room : p.room
   if (v === 'plan' && s.view !== 'plan') lent = true; else if (v === '3d') lent = false
   if (at === 'ceil2') clock ??= s.hour; else if (clock !== null) { s.set({ hour: clock }); clock = null }
-  s.set({ sel: null, tool: at === 'newwall' ? 'wall' : 'select', preview: null, panel: 'do', focus: at === 'furn2' ? room : at === 'newwall' || at === 'home' || at === 'done' ? null : WAITS[at] ? null : s.focus, ...(v && !(v === '3d' && s.view === 'split') && !(v === 'plan' && s.view === 'split') ? { view: v } : {}) })
+  s.set({ sel: null, tool: at === 'newwall' ? 'wall' : 'select', preview: null, panel: 'do', stage: null, focus: at === 'furn2' ? room : at === 'newwall' || at === 'home' || at === 'done' ? null : WAITS[at] ? null : s.focus, ...(v && !(v === '3d' && s.view === 'split') && !(v === 'plan' && s.view === 'split') ? { view: v } : {}) })
 }
 export const go = (at: At, p: Partial<Flow> = {}) => { const f = useFlow.getState(); arrive(at, p); useFlow.setState({ hist: [...f.hist, f.at], ...p, at }) }
 export const back = () => { const f = useFlow.getState(), at = f.hist[f.hist.length - 1] ?? 'home'; arrive(at, {}); useFlow.setState({ hist: f.hist.slice(0, -1), at }) }
@@ -29,3 +29,11 @@ export const home = () => { arrive('home', { room: null }); useFlow.setState({ a
 export const finish = (said: string, gap?: Gap) => { arrive('done', {}); useFlow.setState({ at: 'done', hist: [], said, gap }) }
 /** A new wall has reached another one, so it is finished: back to where they were, with the wall ready to change. */
 export const walled = (id: string) => { if (useFlow.getState().at !== 'newwall') return; home(); const s = useStore.getState(); s.set({ sel: { type: 'wall', id } }); s.say('Wall added.', true) }
+/** The plan is right. An empty home is asked how to begin; one with furniture goes straight on. */
+export const begun = () => { home(); const s = useStore.getState(); if (s.doc && s.doc.levels[s.level].items.every(i => i.lock)) go('start') }
+/** Says where a new piece went, and shows its room alone in 3D so it is never hidden behind a wall. */
+export const added = (name: string, clear: boolean) => {
+  const s = useStore.getState(), it = s.sel?.type === 'item' && s.doc!.levels[s.level].items.find(i => i.id === (s.sel as { id: string }).id), room = it && faceAt(analyse(s.doc!.levels[s.level]), it)?.room
+  if (room && s.view === '3d' && !s.focus) { useFlow.setState({ close: true }); s.set({ focus: room.id }) }
+  s.say(clear ? `${name} added${room ? ` in ${room.name}` : ''}. Drag it to move it.` : `${name} added, but there is no clear space for it${room ? ` in ${room.name}` : ''}. Drag it, or take something away.`, true)
+}

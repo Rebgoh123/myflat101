@@ -30,7 +30,7 @@ export function AddCatalogue({ back, done }: { back: () => void; done: (name: st
     </div>)}</div>
     {bad && <p className="cat-bad" role="alert">{bad}</p>}
     <div className="cat-foot"><button onClick={() => { setGot(null); setBad('') }}>Back</button><small className="note">Sizes in cm. AI can misread a page, so check the shop before you buy.</small><button className="primary" disabled={!use.length || !clean || busy} onClick={add}>{!clean ? 'Name the catalogue first' : `Add ${use.length} ${use.length === 1 ? 'piece' : 'pieces'}`}</button></div></Modal>
-  return <Modal title="Add a catalogue" close={back} wide>
+  return <Modal title="Add furniture from a shop or photo" close={back} wide>
     <p className="note">Use your own AI, such as Claude or ChatGPT, to turn a shop page, PDF or photo into furniture you can place in your home.</p>
     <ol className="cat-steps">
       <li><div><b>Copy the instructions</b><small>Add the shop link if you have one. With a PDF or photos, leave this empty.</small><div className="cat-line"><input id="cat-src" placeholder="Paste a shop link (optional)" maxLength={2000} value={src} onChange={e => { setSrc(e.target.value); setCopied(false) }} /><button className="primary" onClick={copy}>{copied ? <I.Check size={16} /> : <I.Copy size={16} />}{copied ? 'Copied' : 'Copy instructions'}</button></div>{manual && <><small>Your browser blocked copying. Press ⌘C or Ctrl+C to copy the selected text.</small><textarea ref={box} readOnly rows={4} aria-label="Instructions" value={instructions(src)} /></>}</div></li>

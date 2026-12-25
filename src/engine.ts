@@ -22,8 +22,8 @@ import { floorMat, glass, glow, ownFloors, wash, onTexture, paint, plain, roleMa
 
 export type Hit = { type: 'item' | 'room' | 'wall' | 'opening'; id: string; at?: number; wall?: string; side?: number; /** Where on the front of a piece, in cm: across, up, and out from it. */ on?: [number, number, number] } | null
 /** A length of wall to light up: positions along it and heights, in cm. */
-export type Span = { wall: string; from: number; to: number; y0: number; y1: number; bad?: boolean; line?: boolean }
-type Hooks = { select(s: Hit): void; hover(s: Hit): void; /** Nowhere to walk to. */ lost(): void; dragStart(): void; drag(id: string, p: Pt): void; dragEnd(): void; walk(p: Pt & { yaw: number }): void }
+export type Span = { wall: string; from: number; to: number; y0: number; y1: number; bad?: boolean; line?: boolean; /** Shows arrows, because it can be dragged sideways. */ slide?: boolean }
+type Hooks = { select(s: Hit): void; hover(s: Hit): void; /** Nowhere to walk to. */ lost(): void; dragStart(): void; drag(id: string, p: Pt): void; dragEnd(): void; slideStart(): void; slide(by: Pt): void; slideEnd(): void; walk(p: Pt & { yaw: number }): void }
 /** Everything about a piece that changes its shape or surface, so nothing is missed when a choice is added. */
 const looks = ({ id, x, y, rot, elev, lock, ...rest }: Item) => JSON.stringify(rest)
 /** Keeps paint, cloth and wood the colour of their swatch. */
@@ -228,6 +228,8 @@ export class Engine {
   /** The part of the chosen piece that is being changed, in cm on its front. */
   leaf: [number, number] | null = null
   select(id: string | null, leaf: [number, number] | null = null) { if (id !== this.sel || leaf?.join() !== this.leaf?.join()) { this.sel = id; this.leaf = leaf; this.mark() } }
+  /** The wall that can be dragged now. */
+  slab: string | null = null; hitY = 0
   spans: Span[] = []; setSpans(s: Span[]) { if (!s.length && !this.spans.length) return; this.spans = s; this.mark() }
   mark() {
     this.spot?.removeFromParent(); this.outline.traverse(o => { const m = o as THREE.Mesh; if (m.geometry) { m.geometry.dispose(); (m.material as THREE.Material).dispose() } }); this.outline.clear()
@@ -235,6 +237,7 @@ export class Engine {
       const w = this.doc.levels[this.level].walls.find(w => w.id === s.wall); if (!w) continue; const n = dist(w.a, w.b), m = (s.from + s.to) / 2 / n, c = s.bad ? '#d43a2f' : '#41683c'
       const g = new THREE.BoxGeometry(Math.max(.02, (s.to - s.from) / 100), (s.y1 - s.y0) / 100, w.t / 100 + .03), at = (o: THREE.Object3D) => { o.position.set((w.a.x + (w.b.x - w.a.x) * m) / 100, this.y0 + (s.y0 + s.y1) / 200, (w.a.y + (w.b.y - w.a.y) * m) / 100); o.rotation.y = -Math.atan2(w.b.y - w.a.y, w.b.x - w.a.x); o.renderOrder = 9; this.outline.add(o) }
       if (!s.line) at(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: .22, depthTest: false, depthWrite: false }))); at(new THREE.LineSegments(new THREE.EdgesGeometry(g), new THREE.LineBasicMaterial({ color: c, transparent: true, opacity: .95, depthTest: false })))
+      if (s.slide) for (const k of [1, -1]) { const p = new THREE.Vector3((w.a.x + (w.b.x - w.a.x) * m) / 100, this.y0 + s.y1 / 100 + .04, (w.a.y + (w.b.y - w.a.y) * m) / 100), q = new THREE.Vector3(-(w.b.y - w.a.y) / n * k, 0, (w.b.x - w.a.x) / n * k), r = w.t / 200, bit = (geo: THREE.BufferGeometry, d: number) => { const o = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: '#c2410c', depthTest: false, transparent: true })); o.position.copy(p).addScaledVector(q, d); o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), q); o.renderOrder = 11; o.userData.slide = w.id; this.outline.add(o) }; bit(new THREE.CylinderGeometry(.03, .03, .28, 10), r + .14); bit(new THREE.ConeGeometry(.12, .24, 16), r + .38); const pad = new THREE.Mesh(new THREE.SphereGeometry(.26, 8, 6), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthTest: false, depthWrite: false })); pad.position.copy(p).addScaledVector(q, r + .26); pad.userData.slide = w.id; this.outline.add(pad) }
     }
      const e = this.sel && this.items.get(this.sel)
     if (e && e.level === this.level && this.mode === 'orbit') {
@@ -502,35 +505,38 @@ export class Engine {
   ray = new THREE.Raycaster(); cleanup: (() => void)[] = []
   unbind() { this.cleanup.forEach(f => f()) }
   aim(cx: number, cy: number) { const r = this.renderer.domElement.getBoundingClientRect(); this.ray.setFromCamera(new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, 1 - ((cy - r.top) / r.height) * 2), this.camera) }
-  floorPoint(cx: number, cy: number): Pt | null { this.aim(cx, cy); const v = this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -this.y0), new THREE.Vector3()); return v && { x: v.x * 100, y: v.z * 100 } }
+  floorPoint(cx: number, cy: number, y = this.y0): Pt | null { this.aim(cx, cy); const v = this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), new THREE.Vector3()); return v && { x: v.x * 100, y: v.z * 100 } }
   pick(cx: number, cy: number): Hit {
     this.aim(cx, cy); const vis = (o: THREE.Object3D | null): boolean => !o || (o.visible && vis(o.parent))
     for (const h of this.ray.intersectObjects([this.things, this.shell], true)) {
       if (!vis(h.object)) continue; let o: THREE.Object3D | null = h.object
       while (o) { if (o.userData.item) { const it = this.items.get(o.userData.item)?.it, p = o.worldToLocal(h.point.clone()); return { type: 'item' as const, id: o.userData.item as string, ...(it ? { on: [p.x * 100 + it.w / 2, p.y * 100, p.z * 100 - it.d / 2] as [number, number, number] } : {}) } } if (o.userData.room) return { type: 'room' as const, id: o.userData.room as string }
-        const W = o.userData.wall; if (W) { if (W.level !== this.level) break; const at = W.mid + o.worldToLocal(h.point.clone()).x * 100, k = this.doc.levels[this.level].openings.find(k => k.wall === W.id && Math.abs(k.at - at) < k.w / 2); const lz = o.worldToLocal(h.point.clone()).z, side = Math.abs(lz) > .01 ? Math.sign(lz) : Math.sign(o.worldToLocal(this.camera.position.clone()).z) || 1; return k ? { type: 'opening' as const, id: k.id, at, wall: W.id, side } : { type: 'wall' as const, id: W.id, at, wall: W.id, side } } o = o.parent }
+        const W = o.userData.wall; if (W) { if (W.level !== this.level) break; this.hitY = h.point.y; const at = W.mid + o.worldToLocal(h.point.clone()).x * 100, k = this.doc.levels[this.level].openings.find(k => k.wall === W.id && Math.abs(k.at - at) < k.w / 2); const lz = o.worldToLocal(h.point.clone()).z, side = Math.abs(lz) > .01 ? Math.sign(lz) : Math.sign(o.worldToLocal(this.camera.position.clone()).z) || 1; return k ? { type: 'opening' as const, id: k.id, at, wall: W.id, side } : { type: 'wall' as const, id: W.id, at, wall: W.id, side } } o = o.parent }
       return null
     } return null
   }
   bind() {
-    const c = this.renderer.domElement; let d: { x: number; y: number; id?: string; off?: Pt; go?: boolean; look?: boolean } | null = null
+    const c = this.renderer.domElement; let d: { x: number; y: number; id?: string; off?: Pt; go?: boolean; look?: boolean; slab?: Pt; lift?: number } | null = null
     const on = (t: EventTarget, n: string, f: (e: any) => void, o?: AddEventListenerOptions) => { t.addEventListener(n, f, o); this.cleanup.push(() => t.removeEventListener(n, f, o)) }
     on(c, 'pointerdown', (e: PointerEvent) => {
       if (this.busy) return; c.focus(); d = { x: e.clientX, y: e.clientY }
       if (this.mode === 'walk') { d.look = true; d.go = false; c.setPointerCapture(e.pointerId); return }
       if (e.button) return; const h = this.pick(e.clientX, e.clientY), it = h?.type === 'item' ? this.items.get(h.id) : null
+      this.aim(e.clientX, e.clientY); const grab = this.slab && this.ray.intersectObjects(this.outline.children, false).find(k => k.object.userData.slide); if (grab) this.hitY = grab.point.y
+      if (grab || h?.type === 'wall' && h.id === this.slab) { const y = this.hitY, p = this.floorPoint(e.clientX, e.clientY, y); if (p) { d.slab = p; d.lift = y; this.orbit.enabled = false } return }
       if (it && it.level === this.level) { const p = this.floorPoint(e.clientX, e.clientY); if (p) { d.id = h!.id; d.off = { x: it.it.x - p.x, y: it.it.y - p.y }; if (h!.id === this.sel) this.orbit.enabled = false } }
     }, { capture: true })
     on(c, 'pointermove', (e: PointerEvent) => {
       if (!d && this.mode === 'walk') { if (e.target === c && !this.path.length && e.pointerType === 'mouse' && e.timeStamp - this.hovered > 40) { this.hovered = e.timeStamp; this.showSpot(this.ground2(e.clientX, e.clientY)) } return }
       if (!d) { if (this.mode === 'orbit' && this.wantHover && e.target === c && !e.buttons && e.pointerType === 'mouse' && e.timeStamp - this.hovered > 40) { this.hovered = e.timeStamp; this.hooks.hover(this.pick(e.clientX, e.clientY)) } return }
       if (d.look) { if (!d.go) { if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 5) return; d.go = true; this.showSpot(null) } const k = .0042; this.yaw += (e.clientX - d.x) * k; this.pitch = clamp(this.pitch + (e.clientY - d.y) * k, -1.3, 1.3); d.x = e.clientX; d.y = e.clientY; this.wake(); this.hooks.walk({ x: this.pos.x * 100, y: this.pos.z * 100, yaw: this.yaw }); return }
-      if (!d.go && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) { d.go = true; if (d.id && d.id === this.sel) this.hooks.dragStart() }
+      if (!d.go && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) { d.go = true; if (d.slab) this.hooks.slideStart(); else if (d.id && d.id === this.sel) this.hooks.dragStart() }
+      if (d.go && d.slab) { const p = this.floorPoint(e.clientX, e.clientY, d.lift); if (p) this.hooks.slide({ x: p.x - d.slab.x, y: p.y - d.slab.y }); return }
       if (d.go && d.id && d.id === this.sel && !this.orbit.enabled) { const p = this.floorPoint(e.clientX, e.clientY); if (p) this.hooks.drag(d.id, { x: p.x + d.off!.x, y: p.y + d.off!.y }) }
     })
     on(window, 'pointerup', (e: PointerEvent) => {
       if (!d) return; const q = d; d = null; if (q.look) { if (!q.go && e.target === c) { const p = this.ground2(e.clientX, e.clientY); if (p && this.walkTo(p)) this.showSpot(this.path[this.path.length - 1]); else this.hooks.lost() } return }
-      if (!q.go && e.target === c) this.hooks.select(this.pick(e.clientX, e.clientY)); else if (q.id && !this.orbit.enabled) this.hooks.dragEnd()
+      if (!q.go && e.target === c) this.hooks.select(this.pick(e.clientX, e.clientY)); else if (q.slab) { if (q.go) this.hooks.slideEnd() } else if (q.id && !this.orbit.enabled) this.hooks.dragEnd()
       this.orbit.enabled = this.mode === 'orbit'
     })
     on(c, 'wheel', (e: WheelEvent) => { if (this.mode === 'walk') { e.preventDefault(); this.camera.fov = clamp(this.camera.fov + e.deltaY * .03, 35, 80); this.camera.updateProjectionMatrix(); this.wake() } }, { passive: false })
@@ -662,7 +668,7 @@ export class Engine {
   }
   /** Ray-traced still: simulates bounced light, refining until `samples`. */
   async photo(width: number, samples: number, onProgress: (n: number, url?: string) => void, stop: () => boolean, lamps = true, aspect?: number, warm = .3) {
-    const { WebGLPathTracer } = await import('three-gpu-pathtracer')
+    const [{ WebGLPathTracer }, { sorter }] = await Promise.all([import('three-gpu-pathtracer'), import('./sort')])
     if (this.mode === 'walk') this.step(0); if (aspect) { this.camera.aspect = aspect; this.camera.updateProjectionMatrix() } this.camera.updateMatrixWorld()
     const r = this.renderer, pr = r.getPixelRatio(), exp = r.toneMappingExposure, walk = this.mode === 'walk', scene = this.flatten(), pt = new WebGLPathTracer(r); this.busy = true
     let dn: Denoiser | null = null; const lit = walk && this.portals(scene); if (walk && lamps) { for (const l of [...scene.children]) if ((l as THREE.PointLight).isPointLight) scene.remove(l); this.fittings(scene); glow.emissiveIntensity = 3.2 }
@@ -670,17 +676,27 @@ export class Engine {
     if (walk) { scene.environmentIntensity = lit ? 0 : scene.environmentIntensity * 2.2; r.toneMappingExposure = exp * lerp(2.6, 1.4, this.night()); scene.backgroundIntensity *= lerp(3.6, 1, this.night()); slats.forEach(m => { m.emissiveIntensity = lit ? .55 * (1 - this.night()) : 0 }) }
     // Renders larger than asked and shrinks, for clean edges; exposes itself like a camera set to the room, not the window.
     const out = document.createElement('canvas'), ox = out.getContext('2d')!
-    const show = (n: number) => { if (walk) r.toneMappingExposure = clamp(lerp(.34, .27, this.night()) / Math.max(.002, dn!.meter(pt.target.texture, n)), .3, 60); dn!.run(pt.target.texture, n, null, walk); ox.imageSmoothingQuality = 'high'; ox.globalCompositeOperation = 'source-over'; ox.drawImage(r.domElement, 0, 0, out.width, out.height); if (walk) develop(ox, out.width, out.height, warm); return out.toDataURL('image/jpeg', .95) }
+    // The graphics chip also draws the screen. Work goes to it in small pieces, and never more than three at a time, so everything else stays smooth.
+    const gl = r.getContext() as WebGL2RenderingContext, sent: { f: WebGLSync; t: number }[] = [], tick = () => new Promise<void>(q => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); q() }; c.port2.postMessage(0) }), nap = (ms: number) => new Promise<void>(q => setTimeout(q, ms))
+    let ended = performance.now(), cost = 0
+    const send = () => { const f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); if (f) sent.push({ f, t: performance.now() }) }
+    const settle = async (left: number) => { while (sent.length > left) { const s = sent[0], v = gl.clientWaitSync(s.f, 0, 0); if (v === gl.TIMEOUT_EXPIRED && performance.now() - s.t < 20000) { await nap(2); continue } gl.deleteSync(s.f); sent.shift(); const now = performance.now(); cost = now - Math.max(ended, s.t); ended = now } }
+    const rest = async () => { send(); await settle(0); await tick() }
+    const show = async (n: number) => { await dn!.clean(pt.target.texture, n, rest); if (walk) { r.toneMappingExposure = 1; r.toneMappingExposure = clamp(lerp(.34, .27, this.night()) / Math.max(.002, await dn!.meter()), .3, 60) } dn!.draw(null, walk); ox.imageSmoothingQuality = 'high'; ox.globalCompositeOperation = 'source-over'; ox.drawImage(r.domElement, 0, 0, out.width, out.height); if (walk) develop(ox, out.width, out.height, warm); return out.toDataURL('image/jpeg', .95) }
     try {
       const SS = width > 2000 ? 1 : 1.5, w0 = width, h0 = Math.round(width / this.camera.aspect); out.width = w0; out.height = h0; width = Math.round(w0 * SS); const h = Math.round(h0 * SS); if (walk) r.toneMapping = TONE; r.setPixelRatio(1); r.setSize(width, h, false); dn = new Denoiser(r, width, h, scene, this.camera); r.setRenderTarget(null)
-      pt.bounces = walk ? 8 : 4; pt.filterGlossyFactor = .7; pt.tiles.set(2, 2); pt.renderToCanvas = false; pt.minSamples = 0; pt.renderDelay = 0; pt.fadeDuration = 0; pt.rasterizeScene = false; pt.dynamicLowRes = false; pt.textureSize.set(1024, 1024)
-      onProgress(0); await new Promise(q => setTimeout(q, 40)); pt.setScene(scene, this.camera); let shown = 0
+      pt.bounces = walk ? 8 : 4; pt.filterGlossyFactor = .7; pt.tiles.set(6, 6); pt.renderToCanvas = false; pt.minSamples = 0; pt.renderDelay = 0; pt.fadeDuration = 0; pt.rasterizeScene = false; pt.dynamicLowRes = false; pt.textureSize.set(1024, 1024)
+      onProgress(0); await new Promise(q => setTimeout(q, 40)); pt.setBVHWorker(sorter as never); await pt.setSceneAsync(scene, this.camera); await rest(); let shown = 0, took = 0, parts = 0
       while (pt.samples < samples && !stop() && !this.disposed) {
-        await new Promise(q => setTimeout(q, 0)); pt.renderSample(); const n = Math.floor(pt.samples)
-        if (n > shown) { shown = n; onProgress(n, n < 6 || n % 8 === 0 ? show(n) : undefined) }
+        pt.renderSample(); send(); await settle(2); took += cost; parts++; if (parts % 4 === 0) await tick(); const n = Math.floor(pt.samples + 1e-6)
+        if (n > shown) {
+          // Pieces are cut to suit this computer: about a thirtieth of a second each. Much smaller ones feel no smoother and take twice as long in all.
+          const each = took / parts, k = each > 45 || each < 18 ? clamp(Math.round(pt.tiles.x * Math.sqrt(clamp(each / 30, .4, 4))), 3, 24) : pt.tiles.x; pt.tiles.set(k, k); took = parts = 0; shown = n; onProgress(n, n < 4 || n % 12 === 0 && n < samples ? await show(n) : undefined)
+        }
       }
-      return show(shown)
+      await settle(0); return await show(shown)
     } finally {
+      for (const s of sent) gl.deleteSync(s.f)
       try { pt.dispose() } catch { /* library frees what it created */ }
       slats.forEach(m => { m.emissiveIntensity = 0 }); dn?.dispose(); scene.traverse(o => (o as THREE.Mesh).geometry?.dispose()); r.toneMappingExposure = exp; r.toneMapping = TONE; r.setPixelRatio(pr); r.setRenderTarget(null); this.busy = false; this.resize(); this.light()
     }

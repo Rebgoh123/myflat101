@@ -43,17 +43,23 @@ export class Denoiser {
     pass(this.alb, m => new THREE.MeshBasicMaterial({ color: m.color, map: m.map, side: m.side, alphaTest: m.alphaTest, transparent: m.transparent, opacity: m.opacity }))
     this.r.toneMapping = tm; this.r.shadowMap.enabled = sh; made.forEach(m => m.dispose())
   }
-  run(src: THREE.Texture, samples: number, to: THREE.WebGLRenderTarget | null = null, film = false) {
+  /** Smooths the light. Between steps it waits for `rest`, so the screen is never kept waiting. The picture itself comes from `draw`. */
+  async clean(src: THREE.Texture, samples: number, rest: () => Promise<void>) {
     const q = (m: THREE.ShaderMaterial, to: THREE.WebGLRenderTarget | null, u: Record<string, unknown>) => { for (const k in u) m.uniforms[k].value = u[k]; this.quad.material = m; this.r.setRenderTarget(to); this.quad.render(this.r) }
     q(this.split, this.a, { img: src, alb: this.alb.texture, pos: this.pos.texture })
     let a = this.a, b = this.b; const sl = Math.max(.25, 9 / Math.sqrt(samples + 1)), n = samples > 200 ? 5 : 6
-    for (let i = 0; i < n; i++) { q(this.blur, b, { img: a.texture, pos: this.pos.texture, nrm: this.nrm.texture, step: 1 << i, sl: sl / (1 + i * .5) }); [a, b] = [b, a] }
-    q(this.join, to, { film: film ? 1 : 0, ev: this.r.toneMappingExposure, img: a.texture, alb: this.alb.texture, pos: this.pos.texture })
+    for (let i = 0; i < n; i++) { q(this.blur, b, { img: a.texture, pos: this.pos.texture, nrm: this.nrm.texture, step: 1 << i, sl: sl / (1 + i * .5) }); [a, b] = [b, a]; await rest() }
+    this.done = a
+  }
+  done?: THREE.WebGLRenderTarget
+  /** Puts surface colour back on the smoothed light, exposed as the camera is now. */
+  draw(to: THREE.WebGLRenderTarget | null = null, film = false) {
+    const m = this.join, u = { film: film ? 1 : 0, ev: this.r.toneMappingExposure, img: this.done!.texture, alb: this.alb.texture, pos: this.pos.texture } as Record<string, unknown>; for (const k in u) m.uniforms[k].value = u[k]; this.quad.material = m; this.r.setRenderTarget(to); this.quad.render(this.r)
   }
   small = new THREE.WebGLRenderTarget(96, 54, { type: THREE.FloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })
   /** Average light in the scene, leaving out the brightest parts such as the view through a window. */
-  meter(src: THREE.Texture, samples: number) {
-    this.run(src, samples, this.small); const d = new Float32Array(96 * 54 * 4); this.r.readRenderTargetPixels(this.small, 0, 0, 96, 54, d); const l: number[] = []
+  async meter() {
+    this.draw(this.small); const d = new Float32Array(96 * 54 * 4); await this.r.readRenderTargetPixelsAsync(this.small, 0, 0, 96, 54, d); const l: number[] = []
     for (let i = 0; i < d.length; i += 4) { const v = d[i] * .3 + d[i + 1] * .59 + d[i + 2] * .11; if (Number.isFinite(v)) l.push(v) }
     l.sort((a, b) => a - b); const k = l.slice(0, Math.ceil(l.length * .88)); return k.reduce((a, b) => a + b, 0) / Math.max(1, k.length)
   }
