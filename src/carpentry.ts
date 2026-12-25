@@ -91,6 +91,15 @@ export function join(it: Item, p: Panel, way: 'side' | 'up') {
   const q = widths(it, p); if (!q) return; const E = edges(it), e = E.findIndex(x => near(x, q.line)), [a, b] = q.right ? [E[e], E[e + 1]] : [E[e - 1], E[e]]
   if (it.rows) it.rows = it.rows.filter(r => !(r.x * it.w > a && r.x * it.w < b)); seam(it, lines(it).filter(x => !near(x, q.line))); keep(it, like)
 }
+/** Takes one door away. The smaller door beside it, or the one above or below, stays as it is and fills the space. Returns a point on that door. */
+export function dropPart(it: Item, p: Panel): [number, number] | null {
+  const P = panels(it), E = edges(it), X = lines(it), h = heights(it, p); let to: Panel | undefined
+  if (h) { to = P.find(q => near(q.x0, p.x0) && near(q.x1, p.x1) && (h.up ? near(q.y0, p.y1) : near(q.y1, p.y0))); if (!to) return null; it.rows = it.rows!.filter((_, i) => i !== h.k); keep(it, q => holds(q, (p.x0 + p.x1) / 2, (p.y0 + p.y1) / 2) ? to! : under(P, q)); return [(to.x0 + to.x1) / 2, (to.y0 + to.y1) / 2] }
+  if (p.curve) return null
+  const side = [p.x0, p.x1].flatMap((x, right) => { const line = X.find(q => near(q, x)), e = E.findIndex(q => near(q, x)); return line === undefined ? [] : [{ line, a: right ? E[e] : E[e - 1], b: right ? E[e + 1] : E[e] }] }).sort((a, b) => a.b - a.a - b.b + b.a)[0]; if (!side) return null
+  const mid = (side.a + side.b) / 2, lo = Math.min(p.x0, side.a), hi = Math.max(p.x1, side.b); it.rows = it.rows?.map(r => r.x * it.w > side.a && r.x * it.w < side.b ? { ...r, x: (lo + hi) / 2 / it.w } : r); seam(it, X.filter(x => x !== side.line))
+  keep(it, q => { const m = (q.x0 + q.x1) / 2; return m > lo && m < hi ? P.find(k => holds(k, mid, (q.y0 + q.y1) / 2)) ?? under(P, q) : under(P, q) }); return [(lo + hi) / 2, (p.y0 + p.y1) / 2]
+}
 /** Changes one part and keeps what was chosen for it before. */
 export function setLeaf(it: Item, p: Panel, to: Partial<Leaf>) {
   const mine = (l: Leaf) => holds(p, l.x * it.w, l.y * it.h), had = (it.leaves ?? []).filter(mine).pop()
