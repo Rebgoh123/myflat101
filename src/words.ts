@@ -4,7 +4,7 @@ import type { Pt } from './model'
 
 export type Word = Pt & { /** What it says, in capitals. */ t: string; /** A number printed after it, as in BEDROOM 2. */ n?: string }
 /** Every word that says what a room is, or that must not be mistaken for one that does. */
-const WORDS = 'BEDROOM BEDRM KITCHEN LIVING LIVING/ DINING LIVING/DINING BATH BATH/ BATHROOM BATH/WC WC W.C. TOILET SHOWER MAIN MASTER SERVICE YARD UTILITY HOUSEHOLD HOUSE HOUSE- HOLD SHELTER STORE STUDY BALCONY ROOM AIR-CON AIR CON AIRCON LEDGE AREA FOYER ENTRANCE HALL VOID LIFT CORRIDOR PASSAGE STAIRS PLANTER FLOOR WARDROBE LAUNDRY'.split(' ')
+const WORDS = 'BEDROOM BEDRM KITCHEN KITCHEN/ SUGGESTED LIVING LIVING/ DINING LIVING/DINING BATH BATH/ BATHROOM BATH/WC WC W.C. TOILET SHOWER MAIN MASTER SERVICE YARD UTILITY HOUSEHOLD HOUSE HOUSE- HOLD SHELTER STORE STUDY BALCONY ROOM AIR-CON AIR CON AIRCON LEDGE AREA FOYER ENTRANCE HALL VOID LIFT CORRIDOR PASSAGE STAIRS PLANTER FLOOR WARDROBE LAUNDRY'.split(' ')
 const GH = 14, PER = 9
 /** A word squeezed to a fixed height and `n` columns, softened and evened out, so two of them can be compared. */
 function print(p: Ink, x0: number, y0: number, x1: number, y1: number, n: number) {

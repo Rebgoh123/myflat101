@@ -178,7 +178,7 @@ function mend(d: Doc): Doc {
     const W = new Set(l.walls.map(w => w.id)); l.openings = list(l.openings).filter(o => o.id && W.has(o.wall) && ok(o.at, o.w) && o.w > 0); for (const o of l.openings) { o.h = num(o.h, 212, 1); o.sill = num(o.sill, 0, 0) }
     l.rooms = list(l.rooms).filter(r => r.id && ok(r.x, r.y)); l.items = list(l.items).filter(t => t.id && typeof t.kind === 'string' && ok(t.x, t.y))
     for (const t of l.items) { const D = DEF[t.kind]; t.w = num(t.w, D?.w ?? 60, .1, 3000) || 60; t.d = num(t.d, D?.d ?? 60, .1, 3000); t.h = num(t.h, D?.h ?? 60, .1, 1000); t.rot = num(t.rot, 0); t.elev = num(t.elev, 0, 0, 1000) }
-    if (l.underlay && !(typeof l.underlay.src === 'string' && ok(l.underlay.x, l.underlay.y, l.underlay.w, l.underlay.h) && l.underlay.w > 0 && l.underlay.h > 0)) delete l.underlay; if (l.faces) l.faces = list(l.faces)
+    if (l.underlay && !(typeof l.underlay.src === 'string' && ok(l.underlay.x, l.underlay.y, l.underlay.w, l.underlay.h) && l.underlay.w > 0 && l.underlay.h > 0)) delete l.underlay; if (l.underlay && l.walls.length) { const U = l.underlay as Record<string, unknown>; U.visible = false; delete U.clean; delete U.wiped; delete U.marks } if (l.faces) l.faces = list(l.faces)
   }); return d
 }
 

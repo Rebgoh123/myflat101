@@ -25,6 +25,13 @@ function OtherPicture() {
 }
 const Draw = () => <button className="wide" onClick={() => useStore.setState({ stage: null, tool: 'wall' })}><I.PencilRuler size={17} />Draw the walls myself</button>
 
+/** The uploaded picture exactly as it is, beside the walls that were read from it. */
+function Original() {
+  const s = useStore(), L = s.doc!.levels[s.level], U = L.underlay; if (!U || !L.walls.length) return null
+  const X = L.walls.flatMap(w => [w.a.x, w.b.x]), Y = L.walls.flatMap(w => [w.a.y, w.b.y]), m = 170, x0 = Math.max(U.x, Math.min(...X) - m), y0 = Math.max(U.y, Math.min(...Y) - m), x1 = Math.min(U.x + U.w, Math.max(...X) + m), y1 = Math.min(U.y + U.h, Math.max(...Y) + m)
+  return <figure className="original"><figcaption>Your plan</figcaption><svg viewBox={`${x0} ${y0} ${x1 - x0} ${y1 - y0}`} role="img" aria-label="The floor plan you uploaded"><image href={U.src} x={U.x} y={U.y} width={U.w} height={U.h} preserveAspectRatio="none" /></svg>
+    <button className="wide" aria-pressed={U.visible} onClick={() => s.edit(l => { l.underlay!.visible = !U.visible; l.underlay!.opacity = Math.max(.4, U.opacity) }, { live: true })}><I.Layers size={17} />{U.visible ? 'Hide my plan' : 'Lay my plan under the walls'}</button></figure>
+}
 export function Setup({ graph }: { graph: Graph }) {
   const s = useStore(), { doc, level, stage, tool, set, edit } = s, L = doc!.levels[level], n = (k: (o: typeof L.openings[number]) => boolean) => L.openings.filter(k).length, many = (c: number, one: string) => `${c} ${one}${c === 1 ? '' : 's'}`
   useEffect(() => { if (stage !== 'reading') return; const t = setTimeout(() => readPlan().catch(e => { console.error(e); useStore.setState({ stage: 'none' }) }), 80); return () => clearTimeout(t) }, [stage])
@@ -35,11 +42,12 @@ export function Setup({ graph }: { graph: Graph }) {
   if (stage === 'none') return <><h2>No walls found</h2><p className="note">The app could not see a floor plan in this picture. It works best with a clean, straight drawing, such as the one from HDB, and not a photo taken at an angle.</p><OtherPicture /><Draw /></>
   if (stage === 'check') return <><p className="stepno">Step 1 of 3</p><h2>Does this match your plan?</h2><p className="note">Found {many(L.walls.length, 'wall')}, {many(n(o => o.kind === 'window'), 'window')}, {many(n(o => o.kind !== 'window'), 'door')}{L.items.some(i => i.kind === 'toilet') ? ` and ${many(L.items.filter(i => i.kind === 'toilet').length, 'toilet')}` : ''}.</p>
     <ul className="key"><li><i className="k1" />Thick: structural, cannot be hacked</li><li><i className="k2" />Thin: can be hacked, with HDB approval</li></ul>
-    <div className="tipbox"><I.MousePointerClick size={22} /><p><b>Something wrong?</b> Click that wall, door or window to fix it.</p></div>
+    <Original /><div className="tipbox"><I.MousePointerClick size={22} /><p><b>Something wrong?</b> Click that wall, door or window to fix it.</p></div>
     <button className="wide" aria-pressed={tool === 'wall'} onClick={() => set({ tool: tool === 'wall' ? 'select' : 'wall', sel: null })}><I.Plus size={17} />Add a missing wall</button><button className="link" onClick={() => set({ stage: 'scale', tool: 'scale', sel: null })}>The size is wrong</button>
     <button className="primary wide last" onClick={() => next(graph)}>Yes, it matches</button></>
   const F = graph.faces.filter(f => f.room).sort((a, b) => b.area - a.area)
   return <><p className="stepno">Step 1 of 3</p><h2>What is each room?</h2><p className="note">{L.underlay?.words?.length ? 'Read from the names on your plan. Check them, change any that are wrong, then press Next.' : 'These are guesses. Change any that are wrong, then press Next.'}</p>
+    <Original />
     <div className="uses">{F.map(f => { const r = f.room!; return <label key={r.id} htmlFor={'use-' + r.id}><span><b>{r.name}</b><small>{(f.area / 1e4).toFixed(1)} m²</small></span><select id={'use-' + r.id} aria-label={`What ${r.name} is`} value={useOf(r)} onChange={e => edit(l => call(l, r.id, e.target.value))}>{USES.map(([k, , t]) => <option key={k} value={k}>{t}</option>)}</select></label> })}</div>
     <button className="link" onClick={() => set({ stage: 'check' })}><I.ChevronLeft size={16} />Back to the walls</button><button className="primary wide last" onClick={begun}>Next</button></>
 }

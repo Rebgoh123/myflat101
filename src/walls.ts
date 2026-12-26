@@ -197,3 +197,16 @@ export function moved(L: Level, id: string, was: Wall[]): boolean {
   for (const { f, o } of pairs) if (!F.has(f) && !R.has(o.room!.id)) { F.add(f); R.add(o.room!.id); const r = L.rooms.find(r => r.id === o.room!.id)!; r.x = f.label.x; r.y = f.label.y }
   return true
 }
+
+/** A thin wall that touches no room is not part of the home: a ledge, a planter or a stray line. Black walls always stay, and nothing goes unless every door and window is on a room, as a room that was not closed would lose its walls. */
+export function offHome(L: Pick<Level, 'walls' | 'openings' | 'rooms'>) {
+  const F = analyse(L).faces, W = new Map(L.walls.map(w => [w.id, w])); if (F.length < 3) return
+  const near = (w: Wall, m: number) => { const n = dist(w.a, w.b) || 1, x = (w.b.x - w.a.x) / n, y = (w.b.y - w.a.y) / n, o = w.t / 2 + 4; return [1, -1].some(z => { const p = { x: w.a.x + x * m - y * o * z, y: w.a.y + y * m + x * o * z }; return F.some(f => inside(p, f.poly)) }) }
+  if (!L.openings.every(o => W.has(o.wall) && near(W.get(o.wall)!, o.at))) return
+  L.walls = L.walls.filter(w => {
+    if (w.fixed || w.open || L.openings.some(o => o.wall === w.id)) return true
+    const n = dist(w.a, w.b), at: number[] = []; for (let m = 2; m < n; m += 4) if (near(w, m)) at.push(m); if (!at.length) return n < 25
+    const from = at[0], to = at[at.length - 1], a = { ...w.a }, on = (m: number) => ({ x: a.x + ((w.b.x - a.x) * m) / n, y: a.y + ((w.b.y - a.y) * m) / n }), B = on(to + 2), A = on(from - 2)
+    if (n - to > 27) w.b = B; if (from > 27) w.a = A; return true
+  })
+}
