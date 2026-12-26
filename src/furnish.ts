@@ -51,7 +51,8 @@ export function furnishRoom(level: Level, face: Face, kept: Item[] = [], /** An 
   function open(w: number, d: number, pref: (p: Pt) => number = () => 0): Rect | null {
     const xs = poly.map(p => p.x), ys = poly.map(p => p.y); let best: Rect | null = null, bs = -1e9
     for (const rot of [0, 90]) for (let x = Math.min(...xs) + 40; x < Math.max(...xs); x += 12) for (let y = Math.min(...ys) + 40; y < Math.max(...ys); y += 12) {
-      const r = { x, y, w, d, rot }; if (!ok(r)) continue; const s = pref(r); if (s > bs) { bs = s; best = r }
+      // Asking first whether a place could be the best is far quicker than checking that everything fits there.
+      const r = { x, y, w, d, rot }, s = pref(r); if (s > bs && ok(r)) { bs = s; best = r }
     } return best
   }
   const area = face.area / 10000, H = level.height, lamp = (p: Pt, kind = 'ceiling') => put(kind, { x: p.x, y: p.y }, { elev: H - DEF[kind].h })
@@ -86,9 +87,9 @@ export function furnishRoom(level: Level, face: Face, kept: Item[] = [], /** An 
     } else missed.push('bed')
     lamp(face.label, H >= 240 ? 'fan' : 'ceiling'); blinds()
   } else if (type === 'living' || type === 'dining') {
-    let sofa: Item | null = null, tv: Item | null = null; const tableAt = (w: number, d: number, by: Item | null) => open(w + (w === d ? 68 : 40), d + 110, p => roomy(p) - (by ? Math.max(0, 230 - dist(p, by)) * .5 : 0) - Math.min(toKitchen(p), 600) * .3)
+    let sofa: Item | null = null, tv: Item | null = null; const tableAt = (w: number, d: number, by: Item | null, /** How good each place is, kept between table sizes. */ seen = new Map<string, number>()) => open(w + (w === d ? 68 : 40), d + 110, p => { const k = p.x + ' ' + p.y; let v = seen.get(k); if (v === undefined) seen.set(k, v = roomy(p) - (by ? Math.max(0, 230 - dist(p, by)) * .5 : 0) - Math.min(toKitchen(p), 600) * .3); return v })
     // A six-seat table where there is plenty of floor, as long as it does not have to go further from the kitchen for it.
-    const MEALS = [['table', 200, 95, 6], ['table', 180, 90, 6], ['table', 160, 85, 4], ['table', 130, 80, 4], ['tableR', 90, 90, 3]] as const, mealAt = (by: Item | null) => { let big = null as { r: Rect; m: (typeof MEALS)[number] } | null; for (const m of MEALS) { if (m[3] === 6 && area < 28) continue; const r = tableAt(m[1], m[2], by); if (!r) continue; if (m[3] === 6) { big ??= { r, m }; continue } return big && toKitchen(big.r) < toKitchen(r) + 60 ? big : { r, m } } return big }
+    const MEALS = [['table', 200, 95, 6], ['table', 180, 90, 6], ['table', 160, 85, 4], ['table', 130, 80, 4], ['tableR', 90, 90, 3]] as const, mealAt = (by: Item | null) => { const seen = new Map<string, number>(); let big = null as { r: Rect; m: (typeof MEALS)[number] } | null; for (const m of MEALS) { if (m[3] === 6 && area < 28) continue; const r = tableAt(m[1], m[2], by, seen); if (!r) continue; if (m[3] === 6) { big ??= { r, m }; continue } return big && toKitchen(big.r) < toKitchen(r) + 60 ? big : { r, m } } return big }
     if (type === 'living') {
       // A second idea turns the sofa round, but never moves it next to the kitchen or away from the windows.
       const oldT = not?.find(i => i.kind === 'tvunit'), oldS = not?.find(i => i.kind.startsWith('sofa')), was = oldT && oldS ? bright({ x: (oldT.x + oldS.x) / 2, y: (oldT.y + oldS.y) / 2 }) : -1e9

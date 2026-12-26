@@ -28,10 +28,35 @@ export async function crop(src: string, r: { x: number; y: number; w: number; h:
   const im = await loadImage(src); const c = document.createElement('canvas'); c.width = Math.round(r.w); c.height = Math.round(r.h)
   c.getContext('2d')!.drawImage(im, -r.x, -r.y); return { src: c.toDataURL('image/png'), w: c.width, h: c.height }
 }
-export async function readInk(src: string, up = 1): Promise<Ink> {
-  const im = await loadImage(src); const c = document.createElement('canvas'), k = Math.min(up, 4200 / Math.max(im.width, im.height)); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k)
-  const x = c.getContext('2d', { willReadFrequently: true })!; x.imageSmoothingQuality = 'high'; x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height)
+/** Pictures already turned into ink, by name. Resized copies live only here, so they never have to be packed as a file and unpacked again. */
+const inks = new Map<string, Ink>()
+let made = 0
+export const hold = (p: Ink, name = 'ink:' + ++made) => { inks.set(name, p); return name }
+export const letGo = () => inks.clear()
+/** The size of a picture. */
+export const sizeOf = async (src: string) => { const p = inks.get(src); if (p) return { width: p.w, height: p.h }; const im = await loadImage(src); return { width: im.width, height: im.height } }
+/** The ink of a picture at its own size. */
+export async function inkOf(src: string): Promise<Ink> {
+  const had = inks.get(src); if (had) return { ...had, d: had.d.slice() }
+  const im = await loadImage(src), c = document.createElement('canvas'); c.width = im.width; c.height = im.height
+  const x = c.getContext('2d', { willReadFrequently: true })!; x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0)
   const d = x.getImageData(0, 0, c.width, c.height).data, o = new Uint8Array(c.width * c.height); for (let i = 0; i < o.length; i++) o[i] = 255 - (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 3; return { w: c.width, h: c.height, d: o }
+}
+/** Resizes with sums of our own: browsers each do it their own way, and thin walls then come out differently on a phone than on a computer. */
+export function resize({ w, h, d }: Ink, W: number, H: number): Ink {
+  if (W === w && H === h) return { w, h, d }
+  // Which old pixels make up each new one, and how much of each: a smooth curve when enlarging, a plain share when shrinking.
+  const plan = (n: number, N: number) => { const r = n / N, from = new Int32Array(N), m = r > 1 ? Math.ceil(r) + 1 : 4, k = new Float32Array(N * m); for (let i = 0; i < N; i++) { if (r > 1) { const a = i * r, b = a + r; from[i] = Math.floor(a); for (let j = 0; j < m; j++) { const q = from[i] + j; k[i * m + j] = Math.max(0, Math.min(b, q + 1) - Math.max(a, q)) / r } } else { const c = (i + .5) * r - .5, f = Math.floor(c); from[i] = f - 1; for (let j = 0; j < 4; j++) { const x = Math.abs(c - f + 1 - j); k[i * m + j] = x < 1 ? (7 * x ** 3 - 12 * x ** 2 + 16 / 3) / 6 : x < 2 ? (-7 / 3 * x ** 3 + 12 * x ** 2 - 20 * x + 32 / 3) / 6 : 0 } } } return { from, m, k } }
+  const X = plan(w, W), Y = plan(h, H), t = new Float32Array(W * h), o = new Uint8Array(W * H), at = (i: number, n: number) => i < 0 ? 0 : i >= n ? n - 1 : i
+  for (let i = 0; i < W; i++) for (let j = 0; j < X.m; j++) { const q = X.k[i * X.m + j]; if (!q) continue; const a = at(X.from[i] + j, w); for (let y = 0; y < h; y++) t[y * W + i] += q * d[y * w + a] }
+  const row = new Float32Array(W); for (let y = 0; y < H; y++) { row.fill(0); for (let j = 0; j < Y.m; j++) { const q = Y.k[y * Y.m + j]; if (!q) continue; const a = at(Y.from[y] + j, h) * W; for (let i = 0; i < W; i++) row[i] += q * t[a + i] } for (let i = 0; i < W; i++) o[y * W + i] = Math.max(0, Math.min(255, row[i] + .5)) } return { w: W, h: H, d: o }
+}
+export async function readInk(src: string, up = 1): Promise<Ink> { const p = await inkOf(src), k = Math.min(up, 4200 / Math.max(p.w, p.h)); return k === 1 ? p : resize(p, Math.round(p.w * k), Math.round(p.h * k)) }
+/** The picture at another width, with its lines made crisp again. */
+export async function sized(src: string, W: number, crisp = .8) {
+  const s = await inkOf(src), p = resize(s, W, Math.round((s.h * W) / s.w)), { w, h, d } = p, o = new Uint8ClampedArray(w * h)
+  for (let y = 0; y < h; y++) for (let i = 0; i < w; i++) { const n = y * w + i, l = i ? n - 1 : n, r = i < w - 1 ? n + 1 : n, u = y ? -w : 0, v = y < h - 1 ? w : 0, soft = (d[l + u] + d[r + u] + d[l + v] + d[r + v] + 2 * (d[l] + d[r] + d[n + u] + d[n + v]) + 4 * d[n]) / 16, g = 255 - Math.max(0, Math.min(255, d[n] + (d[n] - soft) * crisp * 2)); o[n] = g }
+  return hold({ w, h, d: new Uint8Array(o.map(v => 255 - v).buffer) })
 }
 /** How much darker a pale drawing must be made for its pen lines to read clearly. More than that fattens every line into a wall. */
 export function penGain({ w, h, d }: Ink) {
@@ -42,8 +67,8 @@ export function penGain({ w, h, d }: Ink) {
 }
 /** The same picture with its ink made darker, for drawings whose lines are one pale pixel wide. Only for reading, never shown. */
 export async function darker(src: string, gain: number) {
-  const im = await loadImage(src), c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const x = c.getContext('2d', { willReadFrequently: true })!; x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0)
-  const I = x.getImageData(0, 0, c.width, c.height), d = I.data; for (let i = 0; i < d.length; i += 4) { const v = 255 - (d[i] + d[i + 1] + d[i + 2]) / 3, o = 255 - Math.min(255, v < 14 ? 0 : v * gain); d[i] = d[i + 1] = d[i + 2] = o } x.putImageData(I, 0, 0); return c.toDataURL('image/png')
+  const { w, h, d } = await inkOf(src), o = new Uint8ClampedArray(d.length); for (let i = 0; i < d.length; i++) o[i] = 255 - Math.min(255, d[i] < 14 ? 0 : d[i] * gain)
+  return hold({ w, h, d: new Uint8Array(o.map(v => 255 - v).buffer) })
 }
 type Line = { c: number; a: number; b: number; th: number; wt: number }
 type Bar = { c: number; a: number; b: number; t: number; fixed: boolean; win: { a: number; b: number; panels: number }[] }
@@ -98,6 +123,13 @@ function eraseDims(p: Ink, dims: (Dim & { off?: boolean; first?: boolean })[], K
   for (const i of wipe) p.d[i] = 0
   return wipe
 }
+/** Marks every pixel that has ink darker than `v` within `r` of it, so asking is one look and not dozens. */
+export function spread({ w, h, d }: Ink, r: number, v: number) {
+  const a = new Uint8Array(w * h), o = new Uint8Array(w * h)
+  for (let y = 0; y < h; y++) for (let x = 0, last = -1e9; x < w + r; x++) { if (x < w && d[y * w + x] > v) last = x; if (x - r >= 0 && x - r < w && last >= x - 2 * r) a[y * w + x - r] = 1 }
+  const last = new Int32Array(w).fill(-1e9); for (let y = 0; y < h + r; y++) for (let x = 0; x < w; x++) { if (y < h && a[y * w + x]) last[x] = y; if (y - r >= 0 && last[x] >= y - 2 * r) o[(y - r) * w + x] = 1 }
+  return o
+}
 /** Solid black areas: whatever survives shaving `r` off every side. */
 function solids(p: Ink, r: number) {
   const { w, h } = p, box = (src: Uint8Array, min: boolean) => { let a = src; for (const hor of [true, false]) { const o = new Uint8Array(w * h), N = hor ? h : w, M = hor ? w : h; for (let n = 0; n < N; n++) { let s = 0; const g = (m: number) => m < 0 || m >= M ? 0 : a[hor ? n * w + m : m * w + n]; for (let m = -r; m < r; m++) s += g(m); for (let m = 0; m < M; m++) { s += g(m + r); o[hor ? n * w + m : m * w + n] = min ? +(s === 2 * r + 1) : +(s > 0); s -= g(m - r) } } a = o } return a }
@@ -125,7 +157,7 @@ function weightSplit(ws: number[]) {
  */
 export async function traceWalls(src: string, cmPerImagePx: number, dims?: Dim[], neo = false, pale = false): Promise<{ walls: Wall[]; openings: Opening[]; neat?: boolean }> {
   // Small pictures are enlarged first so thin walls keep both their lines.
-  const im = await loadImage(src), up = Math.max(1, Math.min(3, cmPerImagePx / .62)), p = await readInk(src, up), K = cmPerImagePx * im.width / p.w, cm = (n: number) => n / K, raw = p.d.slice()
+  const im = await sizeOf(src), up = Math.max(1, Math.min(3, cmPerImagePx / .62)), p = await readInk(src, up), K = cmPerImagePx * im.width / p.w, cm = (n: number) => n / K, raw = p.d.slice()
   dims ??= readDims(p).dims; if (neo) eraseAll(p, dims, K); else eraseDims(p, dims);
   for (const c of comps(p, cm(60))) if (c.x1 - c.x0 < cm(60) && c.y1 - c.y0 < cm(60) && (c.n < (neo ? .8 : .5) * (c.x1 - c.x0 + 1) * (c.y1 - c.y0 + 1) || Math.min(c.x1 - c.x0, c.y1 - c.y0) < cm(6))) for (let y = c.y0 - 1; y <= c.y1 + 1; y++) for (let x = c.x0 - 1; x <= c.x1 + 1; x++) if (x >= 0 && y >= 0 && x < p.w && y < p.h && c.x1 - c.x0 + c.y1 - c.y0 < cm(75)) p.d[y * p.w + x] = 0
   const { w: W, h: H } = p, sol = solids(p, Math.max(2, Math.round(cm(8) / 2))), near = new Uint8Array(W * H)
@@ -181,9 +213,9 @@ export async function traceWalls(src: string, cmPerImagePx: number, dims?: Dim[]
   const hb = [...more(real(leaves(bars(cut(rh), true)), sh), th), ...sh], vb = [...more(real(leaves(bars(cut(rv), false)), sv), tv), ...sv]
   type Seg = Bar & { hor: boolean; only?: boolean; ops: { a: number; b: number; kind: 'door' | 'gap' | 'window'; flip?: boolean; hinge?: boolean; panels?: number; vent?: boolean }[] }
   /** What fills a break in a wall: a door swing, a dashed high window, or nothing. */
-  let score = 0; const dash = neo ? .5 : .6, sets = !neo ? [0] : [0, cm(4), cm(8)]
+  const fat = spread({ w: W, h: H, d: raw }, 3, 70); let score = 0; const dash = neo ? .5 : .6, sets = !neo ? [0] : [0, cm(4), cm(8)]
   const fill = (hor: boolean, c: number, t: number, a: number, b: number, least = .6): Seg['ops'][number] => {
-    const g = b - a, hit = (m: number, n: number) => { for (let v = -3; v <= 3; v++) for (let u = -3; u <= 3; u++) if ((hor ? R(Math.round(m) + u, Math.round(n) + v) : R(Math.round(n) + v, Math.round(m) + u)) > 70) return true; return false }
+    const g = b - a, hit = (m: number, n: number) => { const x = Math.round(hor ? m : n), y = Math.round(hor ? n : m); return x >= 0 && y >= 0 && x < W && y < H && fat[y * W + x] === 1 }
     let s = 0, op: Seg['ops'][number] = { a, b, kind: 'gap' }
     for (const set of sets) for (const far of [false, true]) for (const side of [-1, 1]) for (const face of [-t / 2, 0, t / 2]) for (let r = g * least; r <= g * 1.06; r += g * .02) { const d = far ? -1 : 1, m0 = (far ? b : a) + d * set; let k = 0; for (let i = 2; i < 24; i++) { const th = (i / 25) * Math.PI / 2; if (hit(m0 + d * Math.cos(th) * r, c + face + side * Math.sin(th) * r)) k++ } if (neo && k / 22 > s) for (let i = 4; i < 22; i++) { const th = (i / 25) * Math.PI / 2; if (hit(m0 + d * Math.cos(th) * r * .85, c + face + side * Math.sin(th) * r * .85)) k -= .7 } if (k / 22 > s) { s = k / 22; op = { a, b, kind: 'door', ...(far ? { hinge: true } : {}), ...((side < 0) === hor ? { flip: true } : {}) } } }
     score = s; let k = 0, z = 0; for (let m = a + 3; m < b - 3; m += 2) { z++; if (hit(m, c)) k++ } return k > .55 * z && g > cm(30) && g < cm(100) ? { a, b, kind: 'window', vent: true } : s > dash && g > cm(50) ? op : { a, b, kind: 'gap' }

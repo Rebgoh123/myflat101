@@ -232,3 +232,5 @@ dialog .row.photo{position:sticky;bottom:-1px;background:#fff;padding:10px 0;z-i
 .mk-off>.primary:last-child{margin-left:auto}
 
 .original{margin:0;display:grid;gap:8px}.original figcaption{font-size:13px;color:var(--ink2)}.original>svg{width:100%;max-height:230px;background:#fff;border:1px solid var(--line)}
+
+.tipbox.under{flex-wrap:wrap}.tipbox.under>div{flex:1;min-width:0}.tipbox.under>button{flex:1 0 100%;white-space:nowrap}

@@ -25,7 +25,7 @@ export type Front = 'panel' | 'doors' | 'slats' | 'shelves'
 export type Slab = 'sintered' | 'quartz' | 'marble' | 'granite' | 'wood'
 export type Item = { /** Carpentry that came with a suggested theme, so another theme may replace it. */ auto?: boolean; /** The top of a counter or low cabinet. */ slab?: Slab; slabc?: string; id: string; kind: string; x: number; y: number; rot: number; w: number; d: number; h: number; elev: number; color?: string; color2?: string; /** What a floor area is made of. */ floor?: FloorKind; /** Custom box-up: what the front looks like, and wood grain instead of paint. */ front?: Front; grain?: boolean; cuts?: Cut[]; /** Stands on its own instead of on a wall. */ loose?: boolean; /** Which ends have a rounded front corner, and its radius in cm. */ curve?: 'left' | 'right' | 'both'; bend?: number; /** Doors without handles, and how tall the separate row of doors along the top is. */ plain?: boolean; top?: number; /** Where one door ends and the next begins, in cm from the left. */ seams?: number[]; /** Cabinet fronts: what each part is, the handles, and whether everything is shown open. */ leaves?: Leaf[]; /** The curved end may be wider than the piece is deep. */ oval?: boolean; /** The width `seams` were set at, so they keep their proportions, and level lines that split one door into two: `x` as a share of the width, `y` in cm. */ span?: number; rows?: { x: number; y: number }[]; pull?: 'knob'; ajar?: boolean; /** Built-in wardrobe: the open shelf is a dressing table with a mirror. */ vanity?: boolean; /** Upholstery cloth, a second thread colour, and cushions. */ fabric?: string; fleck?: string; color3?: string; /** Built-in wardrobe: which end has the open shelf, where it opens to, how wide it is, and the number of doors. */ bay?: 'left' | 'right' | 'none'; opens?: 'front' | 'side' | 'both'; bayW?: number; doors?: number; /** Stays put: furnishing works around it. */ lock?: boolean; /** Sofas, as seen from the front: the side a corner sofa turns to, a backrest along that side too, and an end with no arm or back. */ side?: 'left' | 'right'; corner?: boolean; end?: 'left' | 'right'; /** Built by the person from sections. */ make?: Make }
 export type Underlay = { src: string; x: number; y: number; w: number; h: number; opacity: number; visible: boolean; scaled?: boolean; /** Words printed on it, placed as shares of its width and height. */ words?: import('./words').Word[] }
-export type Level = { id: string; name: string; height: number; walls: Wall[]; openings: Opening[]; rooms: Room[]; items: Item[]; underlay?: Underlay; /** Walls with their own paint or finishes. */ faces?: import('./faces').WallFace[] }
+export type Level = { id: string; name: string; height: number; walls: Wall[]; openings: Opening[]; rooms: Room[]; items: Item[]; underlay?: Underlay; /** Walls with their own paint or finishes. */ faces?: import('./faces').WallFace[]; /** Once a layout is chosen: the walls before any layout, the walls this one was made from, and what it made. */ first?: Record<'own' | 'base' | 'now', { walls: Wall[]; openings: Opening[]; rooms: Room[] }> }
 export type Doc = { v: 1; id: string; name: string; updated: number; style: Palette; myStyles: Palette[]; levels: Level[]; /** Shop pieces that came with this project. */ looks?: unknown[]; patterns?: Pattern[] }
 
 export const uid = () => Math.random().toString(36).slice(2, 10)
@@ -172,15 +172,13 @@ export function corners(r: Rect, pad = 0): Pt[] {
   const c = Math.cos((r.rot * Math.PI) / 180), s = Math.sin((r.rot * Math.PI) / 180), w = r.w / 2 + pad, d = r.d / 2 + pad
   return [[-w, -d], [w, -d], [w, d], [-w, d]].map(([x, y]) => ({ x: r.x + x * c - y * s, y: r.y + x * s + y * c }))
 }
+/** Do two turned rectangles overlap by more than half a centimetre? Asked hundreds of thousands of times while a home is furnished, so it makes no lists. */
 export function overlap(a: Rect, b: Rect, pad = 0) {
-  const A = corners(a, pad), B = corners(b)
-  for (const P of [A, B]) for (let i = 0; i < 2; i++) {
-    const nx = P[i + 1].y - P[i].y, ny = P[i].x - P[i + 1].x
-    const pa = A.map(p => p.x * nx + p.y * ny), pb = B.map(p => p.x * nx + p.y * ny)
-    const l = Math.hypot(nx, ny)
-    if (Math.max(...pa) <= Math.min(...pb) + 0.5 * l || Math.max(...pb) <= Math.min(...pa) + 0.5 * l) return false
-  }
-  return true
+  const x = b.x - a.x, y = b.y - a.y, aw = Math.abs(a.w / 2 + pad), ad = Math.abs(a.d / 2 + pad), bw = Math.abs(b.w / 2), bd = Math.abs(b.d / 2)
+  // Most pairs are far apart, which the circles around them already tell.
+  const far = aw + ad + bw + bd; if (x > far || x < -far || y > far || y < -far || x * x + y * y > (Math.hypot(aw, ad) + Math.hypot(bw, bd)) ** 2 || !aw || !ad || !bw || !bd) return false
+  const p = (a.rot * Math.PI) / 180, q = (b.rot * Math.PI) / 180, ac = Math.cos(p), as = Math.sin(p), bc = Math.cos(q), bs = Math.sin(q), c = Math.abs(ac * bc + as * bs), s = Math.abs(ac * bs - as * bc)
+  return Math.abs(x * ac + y * as) < aw + bw * c + bd * s - .5 && Math.abs(y * ac - x * as) < ad + bw * s + bd * c - .5 && Math.abs(x * bc + y * bs) < bw + aw * c + ad * s - .5 && Math.abs(y * bc - x * bs) < bd + aw * s + ad * c - .5
 }
 /** Pulls an item flush to nearby walls. Items made for walls also turn to face the room. */
 export function snapToWalls(g: Graph, it: Rect, turn: boolean, T = 10, reach = 18): Rect {
