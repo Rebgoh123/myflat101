@@ -1,3 +1,4 @@
+import { doorFor, missingDoor } from './entrance'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as I from 'lucide-react'
 import { analyse, dist, faceAt, overlap, uid, clamp, isWet, lowered, metres, roomFloor, type Ceiling, type Graph, type Item, type Level, type Room, type RoomType } from './model'
@@ -106,9 +107,15 @@ function Themes({ graph, room, sub }: { graph: Graph; room: Room | null; sub: st
   }
   // Somebody new sees a furnished home at once, without having to choose first.
   const shown = useRef(false); useEffect(() => { if (fresh && lays?.length && !shown.current && !on) { shown.current = true; if (L.items.every(i => i.lock)) wear({ lay: lays[0] }) } }, [lays])
+  // Without a front door the home cannot be furnished sensibly around it, so the likeliest place is offered here.
+  const lost = useMemo(() => room ? null : missingDoor(from), [from]), again = useRef<{ name: string; door: string } | null>(null)
+  const addDoor = () => { const o = doorFor(lost!); again.current = { name: lay?.name ?? '', door: o.id }; useStore.getState().edit(l => { if (l.walls.some(w => w.id === o.wall)) l.openings.push(o) }); setFrom({ ...from, openings: [...from.openings, o] }); s.say('Front door added. Click it to move it or change it.', true) }
+  useEffect(() => { const q = again.current; if (!q || !lays?.length || !lays[0].plan.openings.some(o => o.id === q.door)) return; const l = lays.find(l => l.name === q.name) ?? (ready ? lays[0] : null); if (l) { again.current = null; if (on) wear({ lay: l }) } }, [lays, ready])
   const empty = () => { useStore.getState().edit((l, d) => { l.items = l.items.filter(i => i.lock); l.walls = from.walls; l.openings = from.openings; l.rooms = from.rooms; d.style = was.style }); customise(true); home() }
+  // Built pieces take up floor and hide doors, so they are chosen with the layout. Someone who only changes the theme finds the choice there.
+  const carpentry = <label className="tick" htmlFor="th-built"><input id="th-built" type="checkbox" checked={built} onChange={e => { const add = e.target.checked; setBuilt(add); if (on) { wear({ built: add }); s.say(add ? 'Built-in carpentry added where it fits.' : 'Built-in carpentry taken out.', true) } }} /><span>Add built-in carpentry<small>TV wall, bomb shelter cover and shoe cabinet, where they fit. To remove just one, click it and press Delete.</small></span></label>
   const Back = (to: () => void) => <button className="link back" onClick={to}><I.ChevronLeft size={18} />Back</button>
-  if (page === 'lay') return <>{fresh ? <p className="stepno">Step 2 of 3</p> : Back(back)}<h2>Pick a layout</h2><p className="note">Ideas for your own home. Click one to see it, furniture and all.</p>
+  if (page === 'lay') return <>{fresh ? <p className="stepno">Step 2 of 3</p> : Back(back)}<h2>Pick a layout</h2><p className="note">Ideas for your own home. Click one to see it, furniture and all.</p>{lost && <div className="tipbox warn" role="status"><I.DoorOpen size={22} /><div><b>No front door found</b><small>We left space where it probably is.</small></div><button onClick={addDoor}>Add it</button></div>}{carpentry}
     {has && !lay && <p className="note">This replaces the furniture you have now. Things you built stay.</p>}
     <div className="lays">{lays?.map(l => <button key={l.id} aria-pressed={lay?.id === l.id} onClick={() => wear({ lay: l })}><LayoutPic l={l} height={from.height} /><b>{l.name}{lay?.id === l.id && <I.Check size={16} />}</b><small>{l.note}</small></button>)}{!ready && <div className="wait" role="status"><I.LoaderCircle className="spin" size={22} /><small>Working out ideas</small></div>}</div>
     {lays?.some(l => l.up.length || l.down.length) && <p className="laykey">{lays.some(l => l.up.length) && <span><i className="up" />New wall</span>}{lays.some(l => l.down.length) && <span><i className="down" />Wall taken down</span>}</p>}
@@ -118,7 +125,8 @@ function Themes({ graph, room, sub }: { graph: Graph; room: Room | null; sub: st
     <div className="themes">{THEMES.map(t => <button key={t.id} aria-pressed={!!on && on === t.id} onClick={() => wear({ id: t.id })}><img src={assetUrl(PICS[`./assets/tex/theme_${t.id}.webp`])} alt="" /><b>{t.name}{on === t.id && <I.Check size={16} />}</b><small>{t.note}</small></button>)}</div>
     <details className="mix"><summary>More choices</summary><h3>Colours from another theme</h3><div className="themes tones"><button className="same" aria-pressed={!tone} onClick={() => wear({ tone: null })}><b>Same as the furniture{!tone && <I.Check size={16} />}</b><small>{theme(on).name} colours</small></button>{THEMES.map(t => <button key={t.id} aria-pressed={tone === t.id} onClick={() => wear({ tone: t.id })}><span className="sw">{[t.pal.wall, t.pal.floor, t.pal.wood, t.pal.fabric, t.pal.accent].map((c, i) => <i key={i} style={{ background: c }} />)}</span><b>{t.name}{tone === t.id && <I.Check size={16} />}</b><small>{t.tones}</small></button>)}</div>
     <label className="tick" htmlFor="th-shell"><input id="th-shell" type="checkbox" checked={shell} onChange={e => { setShell(e.target.checked); if (on) wear({ shell: e.target.checked }) }} />Change walls and floors to match</label>
-    {(!room || room.type === 'living' || room.type === 'dining') && <label className="tick" htmlFor="th-built"><input id="th-built" type="checkbox" checked={built} onChange={e => { setBuilt(e.target.checked); if (on) wear({ built: e.target.checked }) }} /><span>Add built-in carpentry<small>Bomb shelter cover, TV wall and shoe cabinet, where they fit. To remove one, click it and press Delete.</small></span></label>}</details>
+    </details>
+    {(room ? room.type === 'living' || room.type === 'dining' : useFlow.getState().page === 'look') && carpentry}
     {on && <button className="primary wide last" onClick={home}>Done</button>}</>
 }
 /** A small plan of one idea: new walls in green, walls taken down as a dashed red line. */

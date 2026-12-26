@@ -25,8 +25,6 @@ Everything else works without this. You need a Mac with an Apple chip (M1 or new
 3. **Connect.** Press **Connect** in the same guide, then **Allow** when the browser asks. The copy you download connects by itself.
 4. **Make a tour.** Open your home, then choose **Take a photo**, **360° tour** and **Make tour**. **Save to share** makes one file that opens on any computer.
 
-Want a tour but have no Mac? [Contact me here](https://github.com/Rebgoh123/myflat101/issues/new). Anyone can read messages there, so leave out your address and floor plan.
-
 The pictures are made on your own computer. If you host your own copy of the website, download the setup file from your copy, so the photo tool accepts it.
 
 ## Add furniture from a shop, with your own AI

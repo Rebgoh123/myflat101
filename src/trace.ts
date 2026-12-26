@@ -277,6 +277,9 @@ export async function traceWalls(src: string, cmPerImagePx: number, dims?: Dim[]
   // Black walls standing among the rest belong to the home even when nothing drawn reaches them.
   const within = (s: Seg) => { const [u, v] = s.hor ? [bx, by] : [by, bx]; return s.a > u[0] && s.b < u[1] && s.c > v[0] && s.c < v[1] }, extra = new Set(segs.filter(s => neo && s.fixed && within(s)).map(s => grp.get(s)))
   segs = segs.filter(s => size[grp.get(s)!] > .35 * top || extra.has(grp.get(s)))
+  // A door hangs between two things. Where the wall ends in mid-air just past it, the line of a printed length or a toilet was taken for a door.
+  const ends = (s: Seg, e: 'a' | 'b') => segs.some(o => o !== s && (o.hor !== s.hor ? Math.abs(o.c - s[e]) < o.t / 2 + cm(8) && s.c > o.a - cm(12) && s.c < o.b + cm(12) : Math.abs(o.c - s.c) < (o.t + s.t) / 2 && Math.min(Math.abs(o.a - s[e]), Math.abs(o.b - s[e])) < cm(12)))
+  segs = segs.filter(s => s.fixed || s.win.length || !s.ops.some(g => g.kind === 'door' && (g.a - s.a < cm(40) && !ends(s, 'a') || s.b - g.b < cm(40) && !ends(s, 'b'))))
   const walls: Wall[] = [], openings: Opening[] = [], q = (n: number) => +(n * K).toFixed(1)
   for (const s of [...segs, ...jogs.filter(j => segs.some(o => touch(j, o)))]) {
     const P = (m: number): Pt => s.hor ? { x: q(m), y: q(s.c) } : { x: q(s.c), y: q(m) }, w: Wall = { id: uid(), a: P(s.a), b: P(s.b), t: Math.max(6, Math.round(s.t * K)), ...(s.fixed ? { fixed: true } : {}) }; if (dist(w.a, w.b) < 1) continue; walls.push(w)
