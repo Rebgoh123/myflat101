@@ -6,7 +6,7 @@ import { arcs, plan as make2d, sane, SHUT } from './make'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from './store'
 import { bends, stick } from './carpentry'
-import { wardrobe, bounds, clamp, clearSides, clipped, dist, extent, faceAt, lowered, metres, OPENING, project, roomFloor, roomSize, snapToWalls, uid, type Graph, type Item, type Level, type OpeningKind, type Pt, type Wall } from './model'
+import { resize, wardrobe, bounds, clamp, clearSides, clipped, dist, extent, faceAt, lowered, metres, OPENING, project, roomFloor, roomSize, snapToWalls, uid, type Graph, type Item, type Level, type OpeningKind, type Pt, type Wall } from './model'
 import { walled } from './flow'
 import { build, magnet, normal, shotOf, square } from './moving'
 import { settleWalls, slideTo } from './App'
@@ -133,7 +133,10 @@ export default function Plan({ level, graph, onWalker }: { level: Level; graph: 
     if ((d.t === 'opening' || d.t === 'edge') && d.moved) edit(l => join(l, d.id), { live: true })
     if (d.t === 'pan' && !d.moved && (d.bg || d.room)) set({ sel: d.room ? { type: 'room', id: d.room } : null })
   }
-  const applyScale = () => { const n = parseFloat(len); if (!scale || !(n > 0) || !level.underlay) return; const f = n / dist(scale[0], scale[1]); edit(l => { const u = l.underlay!; u.scaled = true; u.x *= f; u.y *= f; u.w *= f; u.h *= f }); set({ tool: 'select', ...(level.walls.length ? s.stage ? { stage: 'check' as const } : {} : { stage: 'reading' as const }) }); if (level.walls.length) s.say('Size set.') }
+  const applyScale = () => { // Nobody has a wall of 3.2 cm, so a small number is in metres.
+    const t = parseFloat(len.replace(',', '.')), n = t < 20 ? t * 100 : t; if (!scale || !(n > 0) || !level.underlay) return; const f = n / dist(scale[0], scale[1]), b = bounds(level), wide = (level.walls.length ? Math.max(b.x1 - b.x0, b.y1 - b.y0) : level.underlay.w) * f
+    if (wide > 8000 || wide < 150) { s.say(`That would make the home ${wide > 8000 ? Math.round(wide / 100) + ' m' : Math.round(wide) + ' cm'} long. Check the number, and type it in cm.`); return }
+    edit(l => resize(l, f)); set({ tool: 'select', ...(level.walls.length ? s.stage ? { stage: 'check' as const } : {} : { stage: 'reading' as const }) }); if (level.walls.length) s.say(`Size set. Your home is now ${((b.x1 - b.x0) * f / 100).toFixed(1)} m wide.`, true) }
   const dims = useMemo(() => { const b = bounds(level); return level.walls.length ? b : null }, [level.walls])
   if (!doc) return null
   const lay = placing && cur ? (() => { const q = spot(cur); if (!q) return null; const w = plans(what!, level.height), f = onWall(level, graph, q.run, q.x, w.w, w.d); return f && { ...f, d: w.d, kind: w.kind, make: w.make } })() : null

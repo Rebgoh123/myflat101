@@ -1,8 +1,8 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, useEffect } from 'react'
 import * as I from 'lucide-react'
-import { uid, type FloorKind, type Pattern } from './model'
+import { uid, type FloorKind, type Pattern, type Doc } from './model'
 import { PAINTS } from './paints'
-import { useStore } from './store'
+import { oneStep, useStore } from './store'
 import { Step } from './App'
 
 const hex = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0')
@@ -12,6 +12,14 @@ export function readColour(t: string): string | null {
   if (six) return '#' + six[1]; if (rgb && rgb.slice(1).every(v => +v < 256)) return '#' + rgb.slice(1).map(v => hex(+v)).join('')
   const code = s.replace(/[\s-]/g, ''), p = /\d/.test(code) ? PAINTS.find(p => p[1].toLowerCase().replace(/[\s-]/g, '') === code) : undefined; if (p) return p[2]
   return three ? '#' + [...three[1]].map(c => c + c).join('') : null
+}
+/** The computer's own colour picker. Dragging in it shows the colour as you go, only as often as the home can keep up, and counts as one step for Undo. */
+export function Dye({ id, label, v, on }: { id?: string; label: string; v: string; on: (c: string) => void }) {
+  const [t, setT] = useState<string | null>(null), el = useRef<HTMLInputElement>(null), r = useRef({ on, next: null as string | null, busy: false, run: { past: null as Doc[] | null } }); r.current.on = on
+  const go = () => { const q = r.current, c = q.next; if (c === null) { q.busy = false; return } q.next = null; q.busy = true; const t0 = performance.now(); oneStep(q.run, () => q.on(c)); requestAnimationFrame(() => setTimeout(() => setTimeout(go, Math.min(1500, Math.max(90, 2 * (performance.now() - t0)))))) }
+  // The last colour always counts, also when the picker closes in between.
+  useEffect(() => { const i = el.current!, q = r.current, end = () => { const c = q.next; q.next = null; if (c !== null) oneStep(q.run, () => q.on(c)); q.run = { past: null }; setT(null) }; i.addEventListener('change', end); return () => { i.removeEventListener('change', end); end() } }, [])
+  return <input ref={el} id={id} type="color" aria-label={label} value={t ?? v} onChange={e => { setT(e.target.value); r.current.next = e.target.value; if (!r.current.busy) go() }} />
 }
 /** A box to type or paste a colour code into. */
 export function Code({ id, v, on }: { id: string; v?: string; on: (c: string) => void }) {

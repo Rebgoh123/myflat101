@@ -46,7 +46,7 @@ export function Papers({ close }: { close: () => void }) {
     set({ view: '3d' }); for (let i = 0; i < 60 && !engineRef.current; i++) await wait(100); await wait(500); const e = engineRef.current; if (e && !off) { e.frame(); await wait(300); setShot(e.snapshot()) } if (!off) setReady(true) })().catch(console.error)
     return () => { off = true; set({ view: was.view, focus: was.focus, sel: was.sel }) } }, [])
   const rooms = g.faces.filter(f => f.room).sort((a, b) => b.area - a.area), date = new Date().toLocaleDateString('en-SG', { day: 'numeric', month: 'long', year: 'numeric' }), pages: Page[] = []
-  const pics = album.filter(s => s.kind !== '360')
+  const pics = album.filter(s => s.kind !== '360' && s.doc === doc.id)
   pages.push({ name: doc.name, full: true, body: <div className="cover">{(pics.length || shot) && <img src={pics.length ? pics[pics.length - 1].url : shot} alt="" />}<div><h1>{doc.name}</h1><p>Interior drawings</p><p>{date}</p></div></div> })
   pages.push({ name: 'Floor plan', note: 'Dimensions in millimetres. Not to scale: use the numbers.', body: plan ? <img className="planimg" src={plan} alt="Measured floor plan" /> : null })
   if (want.walls) for (const f of rooms) {

@@ -4,7 +4,7 @@ import { clamp, metres, uid, type Doc, type Graph, type Level } from './model'
 import { faceOf, GROUPS, LAYOUTS, lines, LOOK, lookName, LOOKS, openFace, runs, slide, whole, type Look, type Part, type Run } from './faces'
 import { PAINTS, paintOf } from './paints'
 import { useStore } from './store'
-import { Code } from './Own'
+import { Code, Dye } from './Own'
 
 const pic = (look: string, color: string) => import('./materials').then(m => m.lookPic(look, color))
 const usePic = (look?: string, color?: string) => { const [u, set] = useState(''); useEffect(() => { let off = false; set(''); if (look && color && look !== 'paint') pic(look, color).then(v => { if (!off) set(v) }).catch(() => {}); return () => { off = true } }, [look, color]); return u }
@@ -14,7 +14,7 @@ export function Paints({ v, on }: { v?: string; on: (c: string) => void }) {
   const [q, setQ] = useState(''), t = q.trim().toLowerCase(), L = t ? PAINTS.filter(p => p[0].toLowerCase().includes(t) || p[1].toLowerCase().replace(' ', '').includes(t.replace(/\s/g, ''))) : PAINTS, now = paintOf(v)
   return <div className="paints"><label className="search"><I.Search size={16} /><input aria-label="Find a paint colour" placeholder="Name or code, such as NP 8208" value={q} onChange={e => setQ(e.target.value)} /></label>
     {L.length ? <div className="paintgrid">{L.map(p => <button key={p[1]} aria-label={`${p[0]}, ${p[1]}`} title={`${p[0]} · ${p[1]}`} aria-pressed={v?.toLowerCase() === p[2]} style={{ background: p[2] }} onClick={() => on(p[2])} />)}</div> : <p className="note">No colour matches “{q}”.</p>}
-    <div className="clothnow"><span>{now ? <><b>{now[0]}</b> Nippon Paint {now[1]}</> : v ? 'Your own colour' : 'Pick a colour'}</span><Code id="pt-code" v={v} on={on} /><label className="own"><i style={{ background: v ?? '#fff' }} /><I.Pipette size={14} />Any colour<input type="color" aria-label="Any paint colour" value={v ?? '#ffffff'} onChange={e => on(e.target.value)} /></label></div>
+    <div className="clothnow"><span>{now ? <><b>{now[0]}</b> Nippon Paint {now[1]}</> : v ? 'Your own colour' : 'Pick a colour'}</span><Code id="pt-code" v={v} on={on} /><label className="own"><i style={{ background: v ?? '#fff' }} /><I.Pipette size={14} />Any colour<Dye label="Any paint colour" v={v ?? '#ffffff'} on={on} /></label></div>
     <p className="note">From Nippon’s 2024 Malaysia card. Screens shift colours, so check a real card before you buy.</p></div>
 }
 /** A wall seen straight on, in centimetres. */

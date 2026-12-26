@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Kind } from './blender'
 import type { Route, Tour } from './tour'
 import * as I from 'lucide-react'
-import { FULL, keep, saveNow, deleteDoc, listDocs, newDoc, readDoc, saveDoc, useStore, type Tool, type View } from './store'
+import { FULL, keep, saveNow, deleteDoc, listDocs, newDoc, readAll, type Broken, readDoc, saveDoc, useStore, type Tool, type View } from './store'
 import { Guard } from './Guard'
 import { isOuter, offHome, blockers, clash, fit, join, pair, panes, LEAST, part, shape, widen, crooked, match, thicker, settleAll, split, straighten } from './walls'
 import { BoxShape, Covers } from './BoxUp'
@@ -35,7 +35,7 @@ import { next, Setup } from './Setup'
 import { Steps, useAnswers } from './Steps'
 import { TopPick } from './Top'
 import { topped } from './tops'
-import { Code, OwnFloor } from './Own'
+import { Code, Dye, OwnFloor } from './Own'
 
 const save = (name: string, data: string | Blob) => { const a = document.createElement('a'); a.href = typeof data === 'string' ? data : URL.createObjectURL(data); a.download = name; a.click() }
 const safe = (n: string) => n.replace(/[^\w\- ]+/g, '').trim() || 'project'
@@ -65,8 +65,11 @@ function MiniPlan({ d }: { d: Doc }) {
   return <svg viewBox={`${b.x0 - 40} ${b.y0 - 40} ${b.x1 - b.x0 + 80} ${b.y1 - b.y0 + 80}`} className="miniplan">{!L.walls.length && L.underlay && <image href={L.underlay.src} x={L.underlay.x} y={L.underlay.y} width={L.underlay.w} height={L.underlay.h} />}{g.faces.map((f, i) => <polygon key={i} points={f.poly.map(p => p.x + ',' + p.y).join(' ')} fill={FLOOR_TINT(roomFloor(d, f.room).color)} />)}<g fill="#fff" stroke="#8b8f98" strokeWidth={2.5}>{L.items.filter(i => i.elev < 60).map(it => <g key={it.id} transform={`translate(${it.x} ${it.y}) rotate(${it.rot})`}><Symbol it={it} /></g>)}</g>{L.walls.map(w => <line key={w.id} x1={w.a.x} y1={w.a.y} x2={w.b.x} y2={w.b.y} stroke="#15171c" strokeWidth={Math.max(9, w.t)} strokeLinecap="square" />)}</svg>
 }
 function Home() {
-  const [docs, setDocs] = useState<Doc[] | null>(null), [cropSrc, setCrop] = useState<{ src: string; w: number; h: number; name: string } | null>(null), [busy, setBusy] = useState(false), [ask, setAsk] = useState<Doc | null>(null), [over, setOver] = useState(false)
-  const { open, say } = useStore.getState(), file = useRef<HTMLInputElement>(null), load = () => listDocs().then(setDocs).catch(() => setDocs([])); useEffect(() => { load() }, [])
+  const [docs, setDocs] = useState<Doc[] | null>(null), [cropSrc, setCrop] = useState<{ src: string; w: number; h: number; name: string } | null>(null), [busy, setBusy] = useState(false), [ask, setAsk] = useState<{ id: string; name: string } | null>(null), [over, setOver] = useState(false)
+  const { open, say } = useStore.getState(), file = useRef<HTMLInputElement>(null), [bad, setBad] = useState<Broken[]>([]), [shut, setShut] = useState(false)
+  const load = () => readAll().then(r => { setDocs(r.docs); setBad(r.bad); setShut(false) }).catch(e => { console.error(e); setDocs([]); setShut(true) })
+  // Another tab may have changed a home meanwhile, so the list is read again when this tab is back in front.
+  useEffect(() => { load(); addEventListener('focus', load); return () => removeEventListener('focus', load) }, [])
   const start = (d: Doc) => { open(d); saveDoc(d).catch(() => { useStore.setState({ saved: false }); say(FULL) }) }
   const take = async (f?: File) => {
     if (!f) return; setBusy(true)
@@ -80,7 +83,8 @@ function Home() {
         <div className="ways"><button disabled={busy} onClick={() => file.current!.click()}><b><I.Upload size={21} strokeWidth={1.6} />{busy ? 'Opening…' : over ? 'Drop it here' : 'Upload floor plan'}</b><span>PDF, JPG or PNG. Its walls, windows, toilets and printed lengths are read for you.</span><UploadPic /></button><button onClick={() => start(newDoc('Untitled home'))}><b><I.PencilRuler size={21} strokeWidth={1.6} />Draw from scratch</b><span>Start with an empty page and draw the walls yourself.</span><DrawPic /></button></div>
         <small>You can also drop a file here, or open a project you saved. Your plan stays on this computer.</small><button className="link more" onClick={() => useMaker.setState({ open: true })}><I.Rotate3d size={16} />Extra: make realistic 360° tours with Blender</button></section>
       <input ref={file} id="plan-file" type="file" hidden accept=".pdf,image/*,.json" onChange={e => { take(e.target.files?.[0]); e.target.value = '' }} />
-      {!!docs?.length && <section><h2>Your projects</h2><div className="cards">{docs.map(d => <article key={d.id}><button className="card" onClick={() => open(d)}><Guard instead={<svg className="miniplan" />}><MiniPlan d={d} /></Guard><span><b>{d.name}</b><small>{new Date(d.updated).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</small></span></button><button className="icon" aria-label={'Delete ' + d.name} onClick={() => setAsk(d)}><I.Trash2 size={16} /></button></article>)}</div></section>}
+      {shut && <section><p className="alert" role="alert">Your saved homes could not be read. They may still be there. Reload this page, and use a normal window, not a private one.</p></section>}
+      {(!!docs?.length || !!bad.length) && <section><h2>Your projects</h2><div className="cards">{docs?.map(d => <article key={d.id}><button className="card" onClick={() => open(d)}><Guard instead={<svg className="miniplan" />}><MiniPlan d={d} /></Guard><span><b>{d.name}</b><small>{new Date(d.updated).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</small></span></button><button className="icon" aria-label={'Delete ' + d.name} onClick={() => setAsk(d)}><I.Trash2 size={16} /></button></article>)}{bad.map(d => <article key={d.id}><button className="card" onClick={() => save(safe(d.name) + ' - damaged.json', new Blob([d.raw], { type: 'application/json' }))}><span className="miniplan broken"><I.FileWarning size={34} strokeWidth={1.4} /></span><span><b>{d.name}</b><small>This home is damaged and cannot be opened. Click to save its file.</small></span></button><button className="icon" aria-label={'Delete ' + d.name} onClick={() => setAsk(d)}><I.Trash2 size={16} /></button></article>)}</div></section>}
     </main>
     <Maker />{ask && <Modal title={`Delete “${ask.name}”?`} close={() => setAsk(null)}><p>This removes the project from this browser. It cannot be undone.</p><div className="row end"><button onClick={() => setAsk(null)}>Keep it</button><button className="danger" onClick={() => deleteDoc(ask.id).then(() => { setAsk(null); load() })}>Delete project</button></div></Modal>}
     {cropSrc && <Crop {...cropSrc} close={() => setCrop(null)} done={async r => { const c = await crop(cropSrc.src, r), d = newDoc(cropSrc.name.slice(0, 40)), w = 1200; d.levels[0].underlay = { src: c.src, x: 0, y: 0, w, h: (w * c.h) / c.w, opacity: .75, visible: true }; start(d); useStore.setState({ panel: 'plan', stage: 'reading' }) }} />}
@@ -94,8 +98,10 @@ export function readPlan(): Promise<void> {
   const job = readNow().finally(() => { if (busy?.job === job) busy = null }); busy = { key, job }; return job
 }
 async function readNow() {
-  const st = useStore.getState(), U = st.doc?.levels[st.level].underlay; if (!U) return; const id = st.doc!.id, [{ NO_SCALE, noLedges }, { readPlanPicture }] = await Promise.all([import('./read'), import('./reader')]), same = () => useStore.getState().doc?.id === id
-  const im = await loadImage(U.src), r = await readPlanPicture(U.src, U.scaled ? U.w : undefined, same); if (!same() || !r) return
+  const st = useStore.getState(), U = st.doc?.levels[st.level].underlay; if (!U) { useStore.setState(s => s.stage === 'reading' ? { stage: null } : {}); return } const id = st.doc!.id, [{ NO_SCALE, noLedges }, { readPlanPicture }] = await Promise.all([import('./read'), import('./reader')]), at = st.doc!.levels[st.level].id
+  // Only the floor and the picture it was started for may get the result.
+  const same = () => { const s = useStore.getState(), l = s.doc?.levels[s.level]; return s.doc?.id === id && l?.id === at && l.underlay?.src === U.src }
+  const im = await loadImage(U.src), r = await readPlanPicture(U.src, U.scaled ? U.w : undefined, same); if (!same() || !r) { useStore.setState(s => s.stage === 'reading' && s.doc?.id === id ? { stage: null } : {}); return }
   if (r === NO_SCALE) { useStore.setState({ stage: 'scale', tool: 'scale', panel: 'plan', view: 'plan', sel: null, toast: '' }); return }
   const { wc, words } = r
   // A basin on a bathroom wall has the same outline as a DB box; the nearest printed word tells them apart.
@@ -229,11 +235,11 @@ function SunBar({ walk }: { walk: boolean }) {
     <button className="day" onClick={() => set({ hour: hour >= 18 ? 14 : 20 })}>{hour >= 18 ? <I.Sun size={17} /> : <I.Moon size={17} />}{hour >= 18 ? 'Make it day' : 'Make it evening'}</button><button className="icon" aria-label="Light settings" aria-expanded={open} onClick={() => setOpen(!open)}><I.SlidersHorizontal size={16} /></button>{!walk && <button className="icon" aria-label="Reset camera" title="Back to the first view" onClick={() => engineRef.current?.frame()}><I.Maximize size={16} /></button>}</div>
 }
 function Levels() {
-  const { doc, level, set, edit } = useStore(); if (doc!.levels.length < 2) return null
-  return <div className="levels">{doc!.levels.map((l, i) => <button key={l.id} aria-pressed={i === level} onClick={() => set({ level: i, sel: null })}>{l.name}</button>).reverse()}<button aria-label="Remove this level" className="icon" onClick={() => { edit((_, d) => { d.levels.splice(level, 1) }); set({ level: 0, sel: null }); useStore.getState().say('Level removed. Undo brings it back.') }}><I.Trash2 size={15} /></button></div>
+  const { doc, level, set, edit, stage } = useStore(), wait = stage === 'reading' || stage === 'scale'; if (doc!.levels.length < 2) return null
+  return <div className="levels">{doc!.levels.map((l, i) => <button key={l.id} disabled={wait && i !== level} aria-pressed={i === level} onClick={() => set({ level: i, sel: null })}>{l.name}</button>).reverse()}<button aria-label="Remove this level" className="icon" disabled={wait} onClick={() => { edit((_, d) => { d.levels.splice(level, 1) }); set({ level: 0, sel: null }); useStore.getState().say('Level removed.', true) }}><I.Trash2 size={15} /></button></div>
 }
 export const Num = ({ id, label, v, on, unit = 'cm', min = 0, max = 5000 }: { id: string; label: string; v: number; on: (n: number) => void; unit?: string; min?: number; max?: number }) => { const [t, setT] = useState<string | null>(null); return <label className="num" htmlFor={id}><span>{label}</span><div><input id={id} inputMode="decimal" value={t ?? String(Math.round(v * 10) / 10)} onFocus={e => { setT(String(Math.round(v * 10) / 10)); e.target.select() }} onChange={e => setT(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }} onBlur={() => { const n = parseFloat(t ?? ''); if (isFinite(n) && n >= min && Math.abs(n - v) > .04) on(Math.min(n, max)); setT(null) }} /><i>{unit}</i></div></label> }
-export const Color = ({ id, label, v, on }: { id: string; label: string; v: string; on: (c: string) => void }) => <div className="color"><span>{label}</span><div>{SWATCHES.map(c => <button key={c} aria-label={`${label} ${c}`} aria-pressed={v.toLowerCase() === c} style={{ background: c }} onClick={() => on(c)} />)}<label className="any" style={{ background: v }}><I.Pipette size={13} /><input id={id} type="color" aria-label={label + ', any colour'} value={v} onChange={e => on(e.target.value)} /></label></div><Code id={id + '-code'} v={v} on={on} /></div>
+export const Color = ({ id, label, v, on }: { id: string; label: string; v: string; on: (c: string) => void }) => <div className="color"><span>{label}</span><div>{SWATCHES.map(c => <button key={c} aria-label={`${label} ${c}`} aria-pressed={v.toLowerCase() === c} style={{ background: c }} onClick={() => on(c)} />)}<label className="any" style={{ background: v }}><I.Pipette size={13} /><Dye id={id} label={label + ', any colour'} v={v} on={on} /></label></div><Code id={id + '-code'} v={v} on={on} /></div>
 
 const ADD: [OpeningKind, string, ReactNode][] = [['door', 'Door', <I.DoorOpen size={24} />], ['sliding', 'Sliding doors', <I.PanelLeftRightDashed size={24} />], ['gap', 'Open doorway', <I.UnfoldHorizontal size={24} />], ['half', 'Half wall', <I.PanelBottom size={24} />], ['window', 'Window', <I.Grid2x2 size={24} />]]
 const DRAW: [Tool, string, ReactNode][] = [['room', 'Room', <I.Square size={24} />], ['wall', 'Wall', <I.Minus size={24} />], ['measure', 'Measure', <I.Ruler size={24} />]]
@@ -392,7 +398,7 @@ function Fabrics({ it, up, label, now, cloth }: { it: Level['items'][number]; up
   useEffect(() => setTab(cur), [it.id, cur])
   return <div className="fabrics"><h3>{label}</h3><div className="chips">{CLOTHS.map(([k, n]) => <button key={k} aria-pressed={tab === k} onClick={() => setTab(k)}>{n}</button>)}</div>
     <div className="cloths">{S.map(s => <Cloth1 key={tab + s[0]} c={tab} s={s} on={!!is && cur === tab && it.color === s[1] && it.fleck === s[2]} pick={() => up(i => { i.fabric = tab; i.color = s[1]; if (s[2]) i.fleck = s[2]; else delete i.fleck })} />)}</div>
-    <div className="clothnow"><span>{is ? <><b>{is.name}</b> {is.type}</> : 'Original'}</span><label className="own"><i style={{ background: color }} /><I.Pipette size={14} />Any colour<input id="it-c" type="color" aria-label={label + ', any colour'} value={color} onChange={e => up(i => { i.color = e.target.value; i.fabric = tab; delete i.fleck })} /></label></div></div>
+    <div className="clothnow"><span>{is ? <><b>{is.name}</b> {is.type}</> : 'Original'}</span><label className="own"><i style={{ background: color }} /><I.Pipette size={14} />Any colour<Dye id="it-c" label={label + ', any colour'} v={color} on={c => up(i => { i.color = c; i.fabric = tab; delete i.fleck })} /></label></div></div>
 }
 /** Every colour choice for one piece. */
 function Colours({ it, up, pal }: { it: Level['items'][number]; up: Up; pal: Record<string, string> }) {
@@ -413,7 +419,7 @@ function Wardrobe({ it, up }: { it: Level['items'][number]; up: (f: (i: Level['i
 }
 type Light = 'day' | 'warm' | 'lamps' | 'evening'
 const lit = (l: Light) => l === 'lamps' || l === 'evening'
-type Shot = { name: string; url: string; kind: Kind; w: number }
+type Shot = { name: string; url: string; kind: Kind; w: number; /** The home it shows. */ doc?: string }
 const pause = (ms: number) => new Promise(r => setTimeout(r, ms)), GRADES: Record<string, [string, number, number]> = { draft: ['Quick', 1200, 20], good: ['Good', 1600, 70], best: ['4K', 3840, 128] }
 const KINDS: [Kind, string, string][] = [['photo', 'Photo', 'A picture from inside the room'], ['360', '360° view', 'Look all round one room'], ['tour', '360° tour', 'Go from room to room'], ['cut', 'Cutaway', 'The room opened up, on its plan']]
 /** A picture that can be dragged to look around in. */
@@ -456,7 +462,7 @@ function Photo({ want, close }: { want: { room?: string | null; evening?: boolea
     if (needs) { const { studio } = await import('./blender'), q = grade === 'draft' ? 32 : grade === 'good' ? 80 : 128; w = kind === '360' ? (grade === 'draft' ? 4096 : 8192) : w
       const b = await studio(engineRef.current!, kind, { width: w, samples: q, day: light === 'evening' && kind !== 'cut' ? 0 : 1, lampsOn: lit(light) || kind === 'cut', mood: light, plan: plan.current }, t => { if (!quit.current) setRun({ part: t.progress, what: t.progress < .1 ? t.label : what, left: t.left }) }, () => stop.current); if (b) u = URL.createObjectURL(b) }
     else { const [, , q] = GRADES[grade]; u = await engineRef.current!.photo(w, q, (n, u) => { if (quit.current) return; const each = (performance.now() - t0) / Math.max(1, n); setRun({ part: n / q, what: n ? what : 'Setting up the light', left: n > 2 ? each * (q - n + (of - i - 1) * q) / 1000 : 0 }); if (u) setUrl(u) }, () => stop.current, lit(light), 1.5, light === 'warm' ? 1 : light === 'day' ? .3 : .45) }
-    if (!quit.current && u) { setUrl(u); setShots(s => [...s, { name: label, url: u, kind, w }]); album.push({ name: label, url: u, kind, w }) }
+    if (!quit.current && u) { setUrl(u); setShots(s => [...s, { name: label, url: u, kind, w }]); album.push({ name: label, url: u, kind, w, doc: doc.id }) }
   }
   const go = async (every: boolean) => {
     stop.current = false

@@ -21,7 +21,14 @@ function tex(name: string, k: 'd' | 'n' | 'r') {
   return t
 }
 const mats = new Map<string, THREE.Material>()
-const once = <T extends THREE.Material>(key: string, f: () => T): T => { let m = mats.get(key); if (!m) { m = f(); m.name = key; mats.set(key, m) } return m as T }
+/** Materials with a big picture drawn for one colour, the longest unused first. Only the latest are kept, so trying many colours cannot fill the memory. */
+const drawn = new Set<string>(), SHARED = /^(own|vinyl|slab|st|pol)\||^w\|(lime|emboss)\|/
+const once = <T extends THREE.Material>(key: string, f: () => T): T => {
+  let m = mats.get(key); if (m) { if (drawn.delete(key)) drawn.add(key); return m as T }
+  m = f(); m.name = key; mats.set(key, m)
+  if ((m as THREE.MeshStandardMaterial).map instanceof THREE.CanvasTexture && !SHARED.test(key)) { drawn.add(key); if (drawn.size > 40) { const old = drawn.values().next().value!, q = mats.get(old) as THREE.MeshStandardMaterial | undefined; drawn.delete(old); mats.delete(old); q?.map?.dispose(); q?.dispose() } }
+  return m as T
+}
 /** Textures are normalised to 200/255 grey, so dividing that out makes the swatch colour true. */
 const tint = (c: string) => { const k = new THREE.Color(c); const f = 1 / Math.pow(200 / 255, 2.2); return k.multiplyScalar(f) }
 export function surface(name: string, color: string, o: { rough?: number; bump?: number; side?: THREE.Side } = {}) {

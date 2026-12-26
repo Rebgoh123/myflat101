@@ -38,6 +38,14 @@ export const OPENING: Record<OpeningKind, { name: string; w: number; h: number; 
   door: { name: 'Door', w: 85, h: 210, sill: 0 }, window: { name: 'Window', w: 150, h: 130, sill: 90 },
   sliding: { name: 'Sliding door', w: 240, h: 220, sill: 0 }, gap: { name: 'Open doorway', w: 100, h: 220, sill: 0 },
 }
+/** Makes a whole floor `f` times as big, because its size was read or typed wrongly. Furniture and fittings are real things, so they keep their size and stay against the wall they stood at. */
+export function resize(l: Level, f: number) {
+  const at = (p: Pt) => { p.x *= f; p.y *= f }, plan = (q: Pick<Level, 'walls' | 'openings' | 'rooms'>) => { for (const w of q.walls) { at(w.a); at(w.b); if (!w.open) w.t = Math.min(60, Math.max(5, w.t * f)) } for (const o of q.openings) { o.at *= f; o.w *= f } q.rooms.forEach(at) }
+  const by = l.items.map(i => l.walls.flatMap((w, k) => { if (w.open) return []; const q = project(i, w.a, w.b); return q.d > .5 && q.d < Math.max(i.w, i.d) / 2 + w.t / 2 + 12 ? [{ k, d: q.d - w.t / 2, x: i.x - q.q.x, y: i.y - q.q.y }] : [] }).sort((a, b) => a.d - b.d))
+  plan(l); if (l.first) Object.values(l.first).forEach(plan); if (l.underlay) { const u = l.underlay; u.scaled = true; at(u); u.w *= f; u.h *= f } for (const w of l.faces ?? []) at(w.c)
+  l.items.forEach((i, n) => { at(i); if (i.kind === 'boxup' || i.kind === 'made') i.w *= f; const got: { x: number; y: number }[] = []
+    for (const b of by[n]) { const r = Math.hypot(b.x, b.y), u = { x: b.x / r, y: b.y / r }; if (got.length > 1 || got.some(g => Math.abs(g.x * u.x + g.y * u.y) > .3)) continue; const w = l.walls[b.k], q = project(i, w.a, w.b), now = (i.x - q.q.x) * u.x + (i.y - q.q.y) * u.y, go = b.d + w.t / 2 - now; i.x += u.x * go; i.y += u.y * go; got.push(u) } })
+}
 export const emptyLevel = (name: string): Level => ({ id: uid(), name, height: 260, walls: [], openings: [], rooms: [], items: [] })
 
 export function project(p: Pt, a: Pt, b: Pt) {
