@@ -28,7 +28,9 @@ type Hooks = { select(s: Hit): void; hover(s: Hit): void; /** Nowhere to walk to
 const looks = ({ id, x, y, rot, elev, lock, ...rest }: Item) => JSON.stringify(rest)
 /** Keeps paint, cloth and wood the colour of their swatch. */
 const TONE = THREE.NeutralToneMapping
-type WallGroup = { sides: [string | undefined, string | undefined]; n: THREE.Vector3; g: THREE.Group; mid: THREE.Vector3; out: THREE.Vector3 | null; a: Pt; b: Pt; level: number }
+/** How high a wall is left standing, in cm, when it is in the way of the view. */
+const LOW = 90
+type WallGroup = { /** Makes the low version, once it is needed. */ low(): THREE.Group; s?: THREE.Group; sides: [string | undefined, string | undefined]; n: THREE.Vector3; g: THREE.Group; mid: THREE.Vector3; out: THREE.Vector3 | null; a: Pt; b: Pt; level: number }
 const lerp = THREE.MathUtils.lerp, C = (c: string) => new THREE.Color(c)
 
 export class Engine {
@@ -127,13 +129,13 @@ export class Engine {
       const mA = side(fA), mB = side(fB), end = fA && fB ? mA : ext
       // A wall's end wears the paint of the room it faces.
       const tip = (x: number) => { const f = faceAt(g, { x: e.a.x + ux * x, y: e.a.y + uy * x }); return f ? side(f) : end }
-      const box = (x0: number, x1: number, y0: number, y1: number) => {
+      const box = (x0: number, x1: number, y0: number, y1: number, P = G, H = L.height) => {
         if (x1 - x0 < .5 || y1 - y0 < .5) return
-        const m = new THREE.Mesh(new THREE.BoxGeometry((x1 - x0) / 100, (y1 - y0) / 100, T / 100), [x1 >= len ? tip(x1 + 3) : end, x0 <= 0 ? tip(x0 - 3) : end, y1 >= L.height ? cap : mA, mA, mA, mB])
+        const m = new THREE.Mesh(new THREE.BoxGeometry((x1 - x0) / 100, (y1 - y0) / 100, T / 100), [x1 >= len ? tip(x1 + 3) : end, x0 <= 0 ? tip(x0 - 3) : end, y1 >= H ? cap : mA, mA, mA, mB])
         const uv = m.geometry.attributes.uv, S = [[T, y1 - y0], [T, y1 - y0], [x1 - x0, T], [x1 - x0, T], [x1 - x0, y1 - y0], [x1 - x0, y1 - y0]]
         for (let i = 0; i < 24; i++) { const q = S[i >> 2]; uv.setXY(i, (uv.getX(i) * q[0]) / 100, (uv.getY(i) * q[1]) / 100) }
-        m.position.set((x0 + x1) / 2 / 100 - len / 200, (y0 + y1) / 200, 0); m.castShadow = m.receiveShadow = true; m.userData.own = 1; G.add(m)
-        if (y0 === 0 && y1 > 60) for (const [f, s] of [[fA, 1], [fB, -1]] as const) if (f && !['bath', 'balcony', 'kitchen'].includes(f.room?.type ?? '')) {
+        m.position.set((x0 + x1) / 2 / 100 - len / 200, (y0 + y1) / 200, 0); m.castShadow = m.receiveShadow = true; m.userData.own = 1; P.add(m)
+        if (P === G && y0 === 0 && y1 > 60) for (const [f, s] of [[fA, 1], [fB, -1]] as const) if (f && !['bath', 'balcony', 'kitchen'].includes(f.room?.type ?? '')) {
           const a0 = Math.max(0, x0), a1 = Math.min(len, x1), k = new THREE.Mesh(rbox((a1 - a0) / 100, .07, .012, .002), skirt); k.position.set((a0 + a1) / 200 - len / 200, .035, s * (T / 200 + .006)); k.receiveShadow = true; G.add(k)
         }
       }
@@ -155,9 +157,19 @@ export class Engine {
         const s0 = m - len / 2 < 16 ? 0 : m - len / 2, s1 = r.len - m - len / 2 < 16 ? r.len : m + len / 2, C = new THREE.Group(); C.position.z = s * T / 200; if (s < 0) C.rotation.y = Math.PI; const wet = ['bath', 'balcony', 'kitchen'].includes(f.room?.type ?? '')
         for (const p of w.parts) for (const k of clad(p, r, L.height, s0, s1, m, '', !wet)) { if (!wet && p.y0 < .001 && (p.look === 'slats' || p.look === 'fluted')) k.castShadow = true; C.add(k) } G.add(C)
       }
+      // The same wall cut down low, for when it stands between the viewer and the rooms: the home stays closed all round and can still be looked into.
+      const low = () => {
+        const S = new THREE.Group(), H = Math.min(LOW, L.height); S.position.copy(G.position); S.rotation.copy(G.rotation); S.userData.wall = G.userData.wall; let x = -xA
+        for (const o of ops) {
+          const a = Math.max(o.at - o.w / 2 - e.from, 0), z = Math.min(o.at + o.w / 2 - e.from, len), sill = Math.min(o.sill, H), top = Math.min(o.sill + o.h, H)
+          box(x, a, 0, H, S, H); box(a, z, 0, sill, S, H); box(a, z, top, H, S, H); x = z
+          if (o.at >= e.from && o.at < e.to && top - sill > 5 && o.kind !== 'gap') this.fit(S, { ...o, h: top - sill, vent: 0, ...(o.kind === 'half' ? { glass: false } : {}) }, o.at - e.from - len / 2, T, top, doc, fA?.room ?? fB?.room)
+        }
+        box(x, len + xB, 0, H, S, H); this.shell.add(S); return S
+      }
       this.shell.add(G); let out: THREE.Vector3 | null = null
       if (!!fA !== !!fB) out = new THREE.Vector3(nx, 0, ny).multiplyScalar(fA ? -1 : 1)
-      this.walls.push({ sides: [fA?.room?.id, fB?.room?.id], n: new THREE.Vector3(nx, 0, ny), g: G, mid: new THREE.Vector3(mid.x / 100, y, mid.y / 100), out, a: e.a, b: e.b, level: li })
+      this.walls.push({ low, sides: [fA?.room?.id, fB?.room?.id], n: new THREE.Vector3(nx, 0, ny), g: G, mid: new THREE.Vector3(mid.x / 100, y, mid.y / 100), out, a: e.a, b: e.b, level: li })
     }
   }
   /** Door leaves, window frames and glass. */
@@ -172,7 +184,7 @@ export class Engine {
       const P = new THREE.Group(), hs = o.hinge ? 1 : -1, fs = o.flip ? -1 : 1, lw = w - .076
       P.position.set(x + hs * (w / 2 - .037), y, fs * (t / 2 - (o.shut || o.closed ? .03 : .01))); P.rotation.y = o.shut || o.closed ? 0 : hs * fs * 1.36
       add(fr, lw, h - .045, .038, -hs * lw / 2, (h - .035) / 2, 0, P); const me = plain(pal.metal, .3, .9)
-      for (const s of [-1, 1]) { add(me, .11, .014, .014, -hs * (lw - .1), 1, s * .05, P); add(me, .014, .014, .04, -hs * (lw - .05), 1, s * .03, P) }
+      if (h > 1.05) for (const s of [-1, 1]) { add(me, .11, .014, .014, -hs * (lw - .1), 1, s * .05, P); add(me, .014, .014, .04, -hs * (lw - .05), 1, s * .03, P) }
       G.add(P); return
     }
     const fr = plain('#2c2e31', .45, .5), f = .045, n = panes(o)
@@ -453,20 +465,24 @@ export class Engine {
     for (const w of this.walls) {
       if (f) {
         const id = f.room!.id, A = w.sides[0] === id, B = w.sides[1] === id, no = w.level !== this.level || !A && !B || this.bare || this.cutaway && (A !== B && v.copy(this.camera.position).sub(w.mid).setY(0).normalize().dot(w.n) * (A ? -1 : 1) > .12 || this.covers(w, f.poly))
-        if (w.g.visible === no) { w.g.visible = !no; ch = true } continue
+        if (w.g.visible === no) { w.g.visible = !no; ch = true } ch = this.lower(w, no && !this.bare && w.level === this.level && (A || B)) || ch; continue
       }
       const hide = this.mode === 'orbit' && this.cutaway && !!w.out && w.level === this.level && v.copy(this.camera.position).sub(w.mid).setY(0).normalize().dot(w.out) > .12
-      if (w.g.visible === hide) { w.g.visible = !hide; ch = true; w.g.userData.hid = hide }
+      if (w.g.visible === hide) { w.g.visible = !hide; ch = true; w.g.userData.hid = hide } ch = this.lower(w, hide) || ch
     }
     if (ch) {
       for (const e of this.items.values()) if (DEF[e.it.kind].mount || /curtain|blind/.test(e.it.kind)) {
         let n: WallGroup | undefined, bd = 45; const r = e.it.rot * Math.PI / 180, fx = -Math.sin(r), fy = Math.cos(r); // Only a wall behind it counts, not one round the corner.
         for (const w of this.walls) if (w.level === e.level && Math.abs((w.b.x - w.a.x) * fx + (w.b.y - w.a.y) * fy) < .5 * (Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1)) { const d = project(e.it, w.a, w.b).d; if (d < bd) { bd = d; n = w } }
-        e.g.visible = this.has(e) && (!n || n.g.visible)
+        e.g.visible = this.has(e) && (!n || n.g.visible || !!n.s?.visible && e.it.elev + e.it.h <= LOW)
       }
       this.shadow()
     }
   }
+  /** Puts the cut-down wall in place of a tall one, or takes it away again. */
+  lower(w: WallGroup, on: boolean) { on &&= !this.whole; if (on && !w.s) { w.s = w.low(); return true } if (!w.s || w.s.visible === on) return false; w.s.visible = on; return true }
+  /** Set for cutaway pictures, which leave the near walls out altogether. */
+  whole = false
   /** Whether a wall stands between the viewer and the floor of the room, which happens inside irregular rooms. */
   covers(w: WallGroup, poly: Pt[]) {
     const H = this.doc!.levels[this.level].height / 100, c = this.camera.position, up = c.y - this.y0, x = c.x * 100, y = c.z * 100; let n = 0
@@ -643,7 +659,7 @@ export class Engine {
   stand(x: number, y: number, yaw: number) { this.path = []; this.pos.set(x / 100, this.y0 + 1.5, y / 100); this.pitch = 0; this.yaw = yaw; this.camera.aspect = 1.5; this.camera.fov = 75; this.camera.updateProjectionMatrix(); this.step(0); this.camera.position.set(x / 100, this.y0 + 1.5, y / 100); this.camera.updateMatrixWorld(); this.wake(4) }
   /** Looks into an opened-up room from the corner that shows most of it. The room must already be the only one shown. */
   corner(angle = 0) {
-    this.cutHold = false; const f = this.only; if (!f) return; const xs = f.poly.map(p => p.x / 100), zs = f.poly.map(p => p.y / 100), T = new THREE.Vector3((Math.min(...xs) + Math.max(...xs)) / 2, this.y0 + .9, (Math.min(...zs) + Math.max(...zs)) / 2), size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)), d = size * 2.6 + 2, went = this.cutaway; this.cutaway = true
+    this.cutHold = false; const f = this.only; if (!f) return; const xs = f.poly.map(p => p.x / 100), zs = f.poly.map(p => p.y / 100), T = new THREE.Vector3((Math.min(...xs) + Math.max(...xs)) / 2, this.y0 + .9, (Math.min(...zs) + Math.max(...zs)) / 2), size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)), d = size * 2.6 + 2, went = this.cutaway; this.cutaway = true; this.whole = true
     const go = (k: number) => {
       const a = Math.PI / 4 + k * Math.PI / 2; this.camera.position.set(T.x + Math.sin(a) * d * .8, T.y + d * .6, T.z + Math.cos(a) * d * .8); this.orbit.target.copy(T); this.camera.lookAt(T); this.camera.updateMatrixWorld(); for (const e of this.items.values()) e.g.visible = this.has(e); this.stale = true; this.cut(); let s = 0
       for (const e of this.items.values()) if (e.g.visible) {
@@ -656,7 +672,7 @@ export class Engine {
       for (const w of this.doc.levels[this.level].faces ?? []) if (w.room === f.room!.id && w.n.x * Math.sin(a) + w.n.y * Math.cos(a) > 0) s += 1.2 * Math.min(1.5, w.parts.reduce((q, p) => q + (p.look ? (p.x1 - p.x0) * (p.y1 - p.y0) : 0), 0))
       return s
     }
-    const order = [0, 1, 2, 3].map(k => ({ k, s: go(k) })).sort((a, b) => b.s - a.s); go(order[angle % 4].k); this.cutaway = went; this.cutHold = true; this.wake(4); return 4
+    const order = [0, 1, 2, 3].map(k => ({ k, s: go(k) })).sort((a, b) => b.s - a.s); go(order[angle % 4].k); this.cutaway = went; this.whole = false; this.cutHold = true; this.wake(4); return 4
   }
   cutHold = false
   /** Where the camera is, so a photo session can put everything back. */

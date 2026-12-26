@@ -8,7 +8,7 @@ export type Theme = { id: string; name: string; note: string; /** Its colours in
 const pal = (id: string, over: Partial<Palette> = {}): Palette => ({ ...STYLES.find(s => s.id === id)!, ...over })
 /** Every size of sofa or bed in one go. */
 const all = (kinds: string, d: Dress) => Object.fromEntries(kinds.split(' ').map(k => [k, d]))
-const SOFA = 'sofa2 sofa3', BED = 'bedK bedQ bedS', KIT = 'base sink hob upper tall'
+const SOFA = 'sofa2 sofa3 sofaL', BED = 'bedK bedQ bedS', KIT = 'base sink hob upper tall'
 export const THEMES: Theme[] = [
   { id: 'modern', name: 'Modern', note: 'Grey, oak and black', tones: 'Light grey and oak', pal: pal('calm'), dress: {} },
   { id: 'japandi', name: 'Japandi', note: 'Pale wood, linen, low and calm', tones: 'Cream and pale wood', pal: pal('quiet'), dress: {

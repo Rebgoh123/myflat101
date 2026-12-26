@@ -56,6 +56,11 @@ export function furnishRoom(level: Level, face: Face, kept: Item[] = [], /** An 
   }
   const area = face.area / 10000, H = level.height, lamp = (p: Pt, kind = 'ceiling') => put(kind, { x: p.x, y: p.y }, { elev: H - DEF[kind].h })
   const roomy = (r: Pt) => Math.min(...sides.map(s => project(r, s.a, s.b).d - s.T / 2), ...solids().map(i => dist(r, i) - Math.hypot(i.w, i.d) / 2.6))
+  // What makes a part of a room good to live in: how wide it is, how near its windows are, and how far the kitchen is.
+  const away = (p: Pt, P: Pt[]) => Math.min(...P.map((a, i) => project(p, a, P[(i + 1) % P.length]).d)), cooks = g.faces.filter(f => f !== face && f.room?.type === 'kitchen').map(f => f.poly)
+  const toKitchen = (p: Pt) => cooks.length ? Math.min(...cooks.map(k => away(p, k))) : 0, light = level.openings.filter(o => o.kind === 'window' || o.kind === 'sliding').flatMap(o => { const w = level.walls.find(w => w.id === o.wall); if (!w) return []; const p = at(w, o.at); return away(p, poly) < 3 ? [p] : [] }), toLight = (p: Pt) => light.length ? Math.min(...light.map(q => dist(p, q))) : 0
+  const width = (p: Pt) => { const go = (k: 'x' | 'y', o: 'x' | 'y') => { let lo = -1e4, hi = 1e4; poly.forEach((a, i) => { const b = poly[(i + 1) % poly.length]; if ((a[o] > p[o]) === (b[o] > p[o])) return; const d = a[k] + ((b[k] - a[k]) * (p[o] - a[o])) / (b[o] - a[o]) - p[k]; if (d < 0) lo = Math.max(lo, d); else hi = Math.min(hi, d) }); return hi - lo }; return Math.min(go('x', 'y'), go('y', 'x')) }
+  const bright = (p: Pt) => Math.min(toKitchen(p), 300) * .15 - Math.min(toLight(p), 500) * .12, homely = (p: Pt) => Math.min(width(p), 480) * .6 + bright(p)
   const curtains = () => { for (const o of level.openings) if (o.kind === 'window' && o.w >= 100 || o.kind === 'sliding') { const w = level.walls.find(w => w.id === o.wall)!, p = at(w, o.at), s = sides.find(s => project(p, s.a, s.b).d < 3); if (s) { const t = (p.x - s.a.x) * s.u.x + (p.y - s.a.y) * s.u.y, W = Math.min(o.w + 36, s.L - s.T - 4); const c = Math.min(Math.max(t, W / 2 + s.T / 2 + 2), s.L - W / 2 - s.T / 2 - 2); put('curtain', along(s, c, W, 12), { h: Math.min(250, H - 6) }) } } }
   const blinds = () => { for (const o of level.openings) if (o.kind === 'window' && o.w >= 50) { const w = level.walls.find(w => w.id === o.wall)!, p = at(w, o.at), s = sides.find(s => project(p, s.a, s.b).d < 3); if (s) { const t = (p.x - s.a.x) * s.u.x + (p.y - s.a.y) * s.u.y, W = Math.min(o.w + 14, s.L - s.T), c = Math.min(Math.max(t, W / 2 + s.T / 2), s.L - W / 2 - s.T / 2), lo = Math.max(2, o.sill - 7); put('blind', along(s, c, W, 7), { elev: lo, h: Math.min(H - 4, o.sill + o.h + 10) - lo }) } } }
   const over = (it: Rect, kind: string, x = 0, extra: Partial<Item> = {}) => { const d = DEF[kind], p = local(it, x, -it.d / 2 + d.d / 2); if (!wins.some(w => overlap({ ...p, w: d.w, d: d.d + 20, rot: it.rot }, w))) put(kind, { ...p, rot: it.rot }, extra) }
@@ -81,34 +86,45 @@ export function furnishRoom(level: Level, face: Face, kept: Item[] = [], /** An 
     } else missed.push('bed')
     lamp(face.label, H >= 240 ? 'fan' : 'ceiling'); blinds()
   } else if (type === 'living' || type === 'dining') {
-    let sofa: Item | null = null, tv: Item | null = null
+    let sofa: Item | null = null, tv: Item | null = null; const tableAt = (w: number, d: number, by: Item | null) => open(w + (w === d ? 68 : 40), d + 110, p => roomy(p) - (by ? Math.max(0, 230 - dist(p, by)) * .5 : 0) - Math.min(toKitchen(p), 600) * .3)
+    // A six-seat table where there is plenty of floor, as long as it does not have to go further from the kitchen for it.
+    const MEALS = [['table', 200, 95, 6], ['table', 180, 90, 6], ['table', 160, 85, 4], ['table', 130, 80, 4], ['tableR', 90, 90, 3]] as const, mealAt = (by: Item | null) => { let big = null as { r: Rect; m: (typeof MEALS)[number] } | null; for (const m of MEALS) { if (m[3] === 6 && area < 28) continue; const r = tableAt(m[1], m[2], by); if (!r) continue; if (m[3] === 6) { big ??= { r, m }; continue } return big && toKitchen(big.r) < toKitchen(r) + 60 ? big : { r, m } } return big }
     if (type === 'living') {
-      type Pair = { s: Rect; t: Rect; k: string }; let best = null as Pair | null, bs = -1e9
-      for (const [k, near] of [['sofa3', 140], ['sofa2', 140], ['sofa2', 105]] as const) { for (const s of sides) if (!s.open) for (let t = 75; t < s.L - 74; t += 10) for (const tw of [200, 150]) {
+      // A second idea turns the sofa round, but never moves it next to the kitchen or away from the windows.
+      const oldT = not?.find(i => i.kind === 'tvunit'), oldS = not?.find(i => i.kind.startsWith('sofa')), was = oldT && oldS ? bright({ x: (oldT.x + oldS.x) / 2, y: (oldT.y + oldS.y) / 2 }) : -1e9
+      type Pair = { s: Rect; t: Rect; k: string; side?: 'left' | 'right' }; let best = null as Pair | null
+      // The biggest sofa the room carries: a corner sofa in a wide, large room, a wide one in a good-sized room, and smaller ones where it is tight.
+      for (const group of [[['sofaL', 280, 165, 130, 45], ['sofa3', 260, 95, 150, 25], ['sofa3', 220, 92, 140, 0]], [['sofa2', 160, 88, 140, 0]], [['sofa2', 160, 88, 105, 0]]] as const) { const tops = new Map<string, { sc: number; p: Pair }>(); for (const [k, W, D, near, more] of group) { if (more && area < (k === 'sofaL' ? 28 : 20)) continue; for (const s of sides) if (!s.open) for (let t = 75; t < s.L - 74; t += 10) for (const tw of [200, 150]) {
         const u = along(s, t, tw, 45); if (!ok(u, 0, false) || bare(u)) continue; if (wins.some(w => overlap({ ...u, d: 60 }, w))) continue
-        for (let gap = near; gap <= 310; gap += 6) { const d = DEF[k], p = local(u, 0, 22 + gap + d.d / 2), so = { ...p, w: d.w, d: d.d, rot: (u.rot + 180) % 360 }; if (!ok(so)) continue
-          const back = Math.min(...sides.filter(q => Math.abs(q.n.x * s.n.x + q.n.y * s.n.y + 1) < .01).map(q => project(so, q.a, q.b)).filter(q => q.t > 0 && q.t < 1).map(q => q.d - d.d / 2)), sc = (back < 25 ? 120 : back < 75 ? -60 : 0) + (tw > 160 ? 25 : 0) + (k === 'sofa3' ? 40 : 0) - Math.abs(gap - 230) * .3 - Math.abs(t - s.L / 2) * .12 + (back < 25 ? 0 : -20) - (oldTv === s.rot ? 260 : 0)
-          if (sc > bs) { bs = sc; best = { s: so, t: u, k } } }
-      } if (best) break }
+        for (let gap = near; gap <= 310; gap += 6) { const p = local(u, 0, 22 + gap + D / 2), so = { ...p, w: W, d: D, rot: (u.rot + 180) % 360 }; if (!ok(so)) continue; if (more && width({ x: (u.x + so.x) / 2, y: (u.y + so.y) / 2 }) < (k === 'sofaL' ? 440 : 340)) continue
+          const back = Math.min(...sides.filter(q => Math.abs(q.n.x * s.n.x + q.n.y * s.n.y + 1) < .01).map(q => project(so, q.a, q.b)).filter(q => q.t > 0 && q.t < 1).map(q => q.d - D / 2)), at = { x: (u.x + so.x) / 2, y: (u.y + so.y) / 2 }, sc = homely(at) - Math.max(0, was - 15 - bright(at)) * 8 + (back < 25 ? 120 : back < 75 ? -60 : width(at) > 440 ? 170 : 20) + (tw > 160 ? 25 : 0) + more - Math.abs(gap - (k === 'sofaL' ? 170 : 230)) * .3 - Math.abs(t - s.L / 2) * .12 - (oldTv === s.rot ? 260 : 0)
+          const id = `${s.rot} ${back < 75} ${k}${W}`; if (sc > (tops.get(id)?.sc ?? -1e9)) tops.set(id, { sc, p: { s: so, t: u, k } }) }
+      } }
+        // The sofa is chosen together with a dining table, so the best seat never leaves nowhere to eat.
+        let bs = -1e9; for (const { sc, p } of tops.values()) { const n = out.length; put('tvunit', p.t); const so = put(p.k, p.s); keep.push(front(p.t, 55)); const r = area > 11 ? mealAt(so)?.r : null; out.length = n; keep.pop(); const all = sc + (area > 11 ? r ? -Math.min(toKitchen(r), 600) * .3 : -250 : 0); if (all > bs) { bs = all; best = p } }
+        if (best) break }
       if (best) {
-        tv = put('tvunit', best.t); sofa = put(best.k, best.s); over(tv, 'tv', 0, { elev: 78, w: best.t.w > 160 ? 145 : 122, h: best.t.w > 160 ? 83 : 70 })
-        const gap = dist(tv, sofa) - tv.d / 2 - sofa.d / 2, mid = local(sofa, 0, sofa.d / 2 + Math.min(75, gap * .4)), rr = { ...mid, w: 230, d: 160, rot: sofa.rot }
-        if (inRoom(rr)) out.unshift({ id: uid(), kind: 'rug', h: 1.5, elev: 0, ...rr }); if (gap >= 135) { put(gap > 210 ? 'coffee' : 'coffeeR', { ...mid, rot: sofa.rot })
+        tv = put('tvunit', best.t); sofa = put(best.k, best.s)
+        // The table's place is kept free of a lamp or an armchair. The long seat of a corner sofa goes on the side away from the table.
+        keep.push(front(tv, 55)); const eat = area > 11 ? mealAt(sofa)?.r ?? null : null; keep.pop(); const L = best.k === 'sofaL', far = (x: number) => { const p = local(sofa!, x * sofa!.w / 2, 0); return eat ? dist(p, eat) : toKitchen(p) }, m = L && far(-1) > far(1) ? -1 : 1; if (L) sofa.side = m < 0 ? 'left' : 'right'
+        const seat = L ? 95 : sofa.d, slip0 = L ? -m * 42 : 0; over(tv, 'tv', 0, { elev: 78, w: best.t.w > 160 ? 145 : 122, h: best.t.w > 160 ? 83 : 70 })
+        const gap = dist(tv, sofa) - tv.d / 2 + sofa.d / 2 - seat, deep = seat - sofa.d / 2 + Math.min(75, gap * .4), mid = local(sofa, inRoom({ ...local(sofa, slip0, deep), w: 124, d: 64, rot: sofa.rot }) ? slip0 : slip0 / 2, deep), rug = local(sofa, 0, seat - sofa.d / 2 + Math.min(75, gap * .4)), rr = [[sofa.w + 40, 200], [230, 160]].map(([w, d]) => ({ ...rug, w, d, rot: sofa!.rot })).find((q, i) => (i || sofa!.w > 230) && inRoom(q))
+        if (rr) out.unshift({ id: uid(), kind: 'rug', h: 1.5, elev: 0, ...rr }); const cw = gap > 210 ? DEF.coffee.w : gap < 200 ? 70 : DEF.coffeeR.w; if (gap >= 135 && inRoom({ ...mid, w: cw, d: gap > 210 ? DEF.coffee.d : cw, rot: sofa.rot })) { put(gap > 210 ? 'coffee' : 'coffeeR', { ...mid, rot: sofa.rot })
         if (gap < 200) out[out.length - 1].w = out[out.length - 1].d = 70
         put('tray', { ...mid, rot: sofa.rot }, { elev: gap > 210 ? 39 : 40, w: 32, d: 21, h: 12 }) } put('pampas', { ...local(tv, -tv.w / 2 + 17, -2), rot: tv.rot }, { elev: tv.h, w: 30, d: 30 })
-        for (const x of [-1, 1]) { const r = { ...local(sofa, x * (sofa.w / 2 + 26), -sofa.d / 2 + 24), w: 42, d: 42, rot: 0 }; if (ok(r)) { put('floorlamp', r); break } }
-        const ac = { ...local(sofa, x0(sofa), sofa.d / 2 + 60), w: 72, d: 80, rot: (sofa.rot + 90) % 360 }; if (ok(ac)) put('armchair', ac)
+        for (const x of [-1, 1]) { const r = { ...local(sofa, x * (sofa.w / 2 + 26), -sofa.d / 2 + 24), w: 42, d: 42, rot: 0 }; if (ok(r) && !(eat && overlap(r, eat))) { put('floorlamp', r); break } }
+        const ac = { ...local(sofa, (L ? -m : 1) * x0(sofa), seat - sofa.d / 2 + 60), w: 72, d: 80, rot: (sofa.rot + (L && m > 0 ? 270 : 90)) % 360 }; if (ok(ac) && !(eat && overlap(ac, eat))) put('armchair', ac)
         keep.push({ ...front(tv, 55) }); lamp(mid)
       } else missed.push('sofa facing a TV')
     }
     if (type === 'dining' || area > 11) {
       let done = false
-      for (const [k, w, d, seats] of [['table', 160, 85, 4], ['table', 130, 80, 4], ['tableR', 90, 90, 3]] as const) {
-        const r = open(w + 40, d + 110, p => roomy(p) - (sofa ? Math.max(0, 230 - dist(p, sofa)) * .5 : 0)); if (!r) continue
+      const meal = mealAt(sofa); if (meal) {
+        const { r, m: [k, w, d, seats] } = meal
         const t = put(k, { x: r.x, y: r.y, w, d, rot: r.rot })
         if (k === 'tableR') for (let i = 0; i < seats; i++) { const a = (i / seats) * 360 + r.rot, q = (a * Math.PI) / 180; put('chair', { x: r.x + Math.sin(q) * 52, y: r.y - Math.cos(q) * 52, rot: a }) }
-        else for (const x of [-1, 1]) for (const y of [-1, 1]) put('chair', { ...local(t, x * w * .24, y * (d / 2 + 9)), rot: (t.rot + (y < 0 ? 0 : 180)) % 360 })
-        if (t.w > 120) put('barlight', { x: t.x, y: t.y, rot: t.rot }, { w: Math.min(130, t.w - 20), elev: H - 95 }); else lamp(t, 'pendant'); put('vase', local(t, -20, -8), { h: 30, w: 15, d: 15 }); put('tray', { ...local(t, 14, 4), rot: t.rot + 8 }); done = true; break
+        else for (const x of seats === 6 ? [-1.3, 0, 1.3] : [-1, 1]) for (const y of [-1, 1]) put('chair', { ...local(t, x * w * .24, y * (d / 2 + 9)), rot: (t.rot + (y < 0 ? 0 : 180)) % 360 })
+        if (t.w > 120) put('barlight', { x: t.x, y: t.y, rot: t.rot }, { w: Math.min(130, t.w - 20), elev: H - 95 }); else lamp(t, 'pendant'); put('vase', local(t, -20, -8), { h: 30, w: 15, d: 15 }); put('tray', { ...local(t, 14, 4), rot: t.rot + 8 }); done = true
       } if (!done && (type === 'dining' || area > 15)) missed.push('dining table')
       if (area > 24) { const sb = wall('sideboard', { quiet: true, clear: 60 }); if (sb) { over(sb, 'art', 0, { elev: 118, w: 100, h: 70 }); put('pampas', { ...local(sb, -sb.w / 2 + 24, 0), rot: sb.rot }, { elev: sb.h }); put('bookstack', { ...local(sb, sb.w / 2 - 26, 0), rot: sb.rot }, { elev: sb.h }) } }
     }
