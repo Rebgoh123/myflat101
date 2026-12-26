@@ -4,6 +4,18 @@ A free home planner that runs in your browser. Upload your floor plan or draw on
 
 It is made for a computer, not a phone. There is no account and no AI inside.
 
+**[Open Myflat101](https://rebgoh123.github.io/myflat101/)**
+
+![An example home in 3D, furnished in the Japandi theme](docs/home.webp)
+
+| Pick a layout | Pick a theme |
+|---|---|
+| ![Layout ideas for the example home, with the open kitchen chosen](docs/layouts.webp) | ![Six furniture and colour themes, with Japandi chosen](docs/themes.webp) |
+| **See the plan with its sizes** | **Walk inside** |
+| ![The example home as a 2D plan with room sizes](docs/plan.webp) | ![Standing in the living room of the example home](docs/walk.webp) |
+
+The home in these pictures is made up.
+
 ## Your plan stays with you
 Plans and homes are kept in your own browser. They are not sent anywhere. Clearing the browser's data removes them, so press **Save** to keep a file of your home.
 
