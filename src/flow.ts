@@ -33,7 +33,7 @@ export const finish = (said: string, gap?: Gap) => { arrive('done', {}); useFlow
 /** A new wall has reached another one, so it is finished: back to where they were, with the wall ready to change. */
 export const walled = (id: string) => { if (useFlow.getState().at !== 'newwall') return; home(); const s = useStore.getState(); s.set({ sel: { type: 'wall', id } }); s.say('Wall added.', true) }
 /** The plan is right. An empty home goes on to its layout and theme; one with furniture is ready. */
-export const begun = () => { home(); const s = useStore.getState(); if (s.doc && s.doc.levels[s.level].items.every(i => i.lock)) { customise(false); go('theme', { room: null, fresh: true }) } }
+export const begun = () => { home(); const s = useStore.getState(); if (s.doc?.levels[s.level].underlay?.visible) s.edit(l => { l.underlay!.visible = false }, { live: true }); if (s.doc && s.doc.levels[s.level].items.every(i => i.lock)) { customise(false); go('theme', { room: null, fresh: true }) } }
 /** Says where a new piece went, and shows its room alone in 3D so it is never hidden behind a wall. */
 export const added = (name: string, clear: boolean) => {
   const s = useStore.getState(), it = s.sel?.type === 'item' && s.doc!.levels[s.level].items.find(i => i.id === (s.sel as { id: string }).id), room = it && faceAt(analyse(s.doc!.levels[s.level]), it)?.room

@@ -27,7 +27,9 @@ export function findToilets(p: Ink, K: number, walls: Wall[]): Item[] {
   }
   const out: Item[] = []
   for (const c of hit.sort((a, b) => b.s - a.s)) {
-    const X = c.x * K, Y = c.y * K; if (out.some(o => Math.hypot(o.x - X, o.y - Y) < 45)) continue
+    // One toilet to a bathroom: a smaller shape nearby with no wall between is a basin with a round front.
+    const X = c.x * K, Y = c.y * K, side = (p: { x: number; y: number }, q: { x: number; y: number }, x: number, y: number) => (q.x - p.x) * (y - p.y) - (q.y - p.y) * (x - p.x), apart = (x: number, y: number) => walls.some(w => side(w.a, w.b, X, Y) * side(w.a, w.b, x, y) < 0 && side({ x: X, y: Y }, { x, y }, w.a.x, w.a.y) * side({ x: X, y: Y }, { x, y }, w.b.x, w.b.y) < 0)
+    if (out.some(o => { const g = Math.hypot(o.x - X, o.y - Y); return g < 45 || g < 220 && !apart(o.x, o.y) })) continue
     let best: { q: number; rot: number; gap: number } | null = null
     search: for (const [dx, dy, rot] of [[0, -1, 0], [1, 0, 90], [0, 1, 180], [-1, 0, 270]]) if (c.back === undefined || c.back === rot) for (const w of walls) {
       const hor = Math.abs(w.a.y - w.b.y) < 1, ver = Math.abs(w.a.x - w.b.x) < 1; if (dx ? !ver : !hor) continue

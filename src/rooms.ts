@@ -28,8 +28,10 @@ const free = (r: { name: string; type: RoomType }) => unnamed(r) || (r.type === 
 export function readNames(L: Level, syncRooms: (l: Level) => void, split: (l: Level, f: Face, apart: [Said['at'], Said['at']]) => string | null): number {
   const LIVE = ['livdin', 'living', 'dining']
   for (const f of analyse(L).faces) { const S = said(L, f), k = S.find(s => s.use === 'kitchen'), l = S.find(s => LIVE.includes(s.use)); if (k && l && f.room && free(f.room) && split(L, f, [k.at, l.at])) syncRooms(L) }
+  // Every home has a living room: where only DINING could be read, the two share a space.
+  const lone = !(L.underlay?.words ?? []).some(w => /^LIVING/.test(w.t))
   let n = 0; const todo = analyse(L).faces.flatMap(f => { const S = said(L, f); return f.room && free(f.room) && S.length ? [{ id: f.room.id, s: S.find(s => LIVE.includes(s.use)) ?? S[0] }] : [] })
-  for (const t of todo) L.rooms.find(r => r.id === t.id)!.name = 'Room'; for (const t of todo) { call(L, t.id, t.s.use, t.s.name); n++ } return n
+  for (const t of todo) L.rooms.find(r => r.id === t.id)!.name = 'Room'; for (const t of todo) { call(L, t.id, lone && t.s.use === 'dining' ? 'livdin' : t.s.use, t.s.name); n++ } return n
 }
 export function guess(L: Level, g: Graph): Map<string, string> {
   const out = new Map<string, string>(), F = g.faces.filter(f => f.room), left = new Set(F.filter(f => unnamed(f.room!))), say = (f: Face | undefined, u: string) => { if (f && left.delete(f)) out.set(f.room!.id, u) }, m2 = (f: Face) => f.area / 1e4

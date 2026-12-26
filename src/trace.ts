@@ -33,6 +33,13 @@ export async function readInk(src: string, up = 1): Promise<Ink> {
   const x = c.getContext('2d', { willReadFrequently: true })!; x.imageSmoothingQuality = 'high'; x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height)
   const d = x.getImageData(0, 0, c.width, c.height).data, o = new Uint8Array(c.width * c.height); for (let i = 0; i < o.length; i++) o[i] = 255 - (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 3; return { w: c.width, h: c.height, d: o }
 }
+/** How much darker a pale drawing must be made for its pen lines to read clearly. More than that fattens every line into a wall. */
+export function penGain({ w, h, d }: Ink) {
+  const v: number[] = []
+  for (const hor of [true, false]) { const N = hor ? h : w, M = hor ? w : h, at = (m: number, n: number) => hor ? d[n * w + m] : d[m * w + n]
+    for (let n = 3; n < N - 3; n++) for (let m = 0; m < M - 12; m += 12) { let ok = true, s = 0; for (let k = m; k < m + 12 && ok; k++) { const c = at(k, n); ok = c > 20 && c >= at(k, n - 1) && c >= at(k, n + 1) && at(k, n - 3) < c * .4 && at(k, n + 3) < c * .4; s += c } if (ok) v.push(s / 12) } }
+  if (v.length < 60) return 3; return Math.max(1, Math.min(3, 190 / v.sort((a, b) => a - b)[v.length >> 2]))
+}
 /** The same picture with its ink made darker, for drawings whose lines are one pale pixel wide. Only for reading, never shown. */
 export async function darker(src: string, gain: number) {
   const im = await loadImage(src), c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const x = c.getContext('2d', { willReadFrequently: true })!; x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0)
@@ -42,7 +49,9 @@ type Line = { c: number; a: number; b: number; th: number; wt: number }
 type Bar = { c: number; a: number; b: number; t: number; fixed: boolean; win: { a: number; b: number; panels: number }[] }
 /** Wipes dimension lines, their end marks and their numbers, leaving any wall they cross untouched. */
 function eraseAll(p: Ink, read: Dim[], K: number, plain?: Ink) {
-  const { dims, dots } = dotted(p, K); if (dims.length < 3) return eraseDims(p, read)
+  const all = dotted(p, K), { dots } = all; if (all.dims.length < 3) return eraseDims(p, read)
+  // Two such lines side by side, as far apart as a wall is thick and just as long, are the frame of the front door.
+  const near = (a: number, b: number, d: number) => Math.abs(a - b) < d / K, dims = all.dims.filter(q => near(q.a, q.b, 85) || !near(q.a, q.b, 175) || !all.dims.some(o => o.hor === q.hor && !near(o.c, q.c, 18) && near(o.c, q.c, 40) && near(o.a, q.a, 6) && near(o.b, q.b, 6)))
   // Figures beside such a line are its length, readable or not.
   const extra: number[] = []; for (const { hor, box: [x0, y0, x1, y1] } of [...labels(p), ...(plain ? labels(plain) : [])]) { const h = hor ? y1 - y0 : x1 - x0, m = hor ? (x0 + x1) / 2 : (y0 + y1) / 2, near = (c: number) => hor ? Math.min(Math.abs(c - y0), Math.abs(c - y1)) : Math.min(Math.abs(c - x0), Math.abs(c - x1)); if (dims.some(q => q.hor === hor && m > q.a && m < q.b && near(q.c) < h * .9 && Math.abs(m - (q.a + q.b) / 2) < Math.max(h * 3, (q.b - q.a) * .2))) for (let y = y0 - 1; y <= y1 + 1; y++) for (let x = x0 - 1; x <= x1 + 1; x++) extra.push(y * p.w + x) }
   // This drawing ends its measurement lines in dots, so a line without one beside a number is a wall.
@@ -89,15 +98,6 @@ function eraseDims(p: Ink, dims: (Dim & { off?: boolean; first?: boolean })[], K
   for (const i of wipe) p.d[i] = 0
   return wipe
 }
-/** The drawing without its measurement lines and numbers, for showing behind the walls. */
-export async function cleanDrawing(src: string, ink?: Ink, dims?: Dim[], K = 0, plain?: Ink) {
-  const p = ink ?? await readInk(src), all = dims ?? readDims(p).dims; if (!all.length) return ''
-  const im = await loadImage(src), c = document.createElement('canvas'); c.width = p.w; c.height = p.h; const x = c.getContext('2d')!; x.fillStyle = '#fff'; x.fillRect(0, 0, p.w, p.h); x.drawImage(im, 0, 0, p.w, p.h)
-  const wipe = (K ? eraseAll({ ...p, d: p.d.slice() }, all, K, plain) : eraseDims({ ...p, d: p.d.slice() }, all)), I = x.getImageData(0, 0, p.w, p.h), gone = new Uint8Array(p.w * p.h); for (const i of wipe) gone[i] = 1
-  // The soft edge of a wiped line goes too, but never the solid ink beside it.
-  for (const i of wipe) for (const o of [0, 1, -1, p.w, -p.w]) { const j = i + o; if (j >= 0 && j < gone.length && (gone[j] || p.d[j] < 150)) I.data.fill(255, j * 4, j * 4 + 4) }
-  x.putImageData(I, 0, 0); return c.toDataURL('image/png')
-}
 /** Solid black areas: whatever survives shaving `r` off every side. */
 function solids(p: Ink, r: number) {
   const { w, h } = p, box = (src: Uint8Array, min: boolean) => { let a = src; for (const hor of [true, false]) { const o = new Uint8Array(w * h), N = hor ? h : w, M = hor ? w : h; for (let n = 0; n < N; n++) { let s = 0; const g = (m: number) => m < 0 || m >= M ? 0 : a[hor ? n * w + m : m * w + n]; for (let m = -r; m < r; m++) s += g(m); for (let m = 0; m < M; m++) { s += g(m + r); o[hor ? n * w + m : m * w + n] = min ? +(s === 2 * r + 1) : +(s > 0); s -= g(m - r) } } a = o } return a }
@@ -123,7 +123,7 @@ function weightSplit(ws: number[]) {
  * Reads walls from a drawing. Solid black is structural; two parallel wall-weight lines are a partition;
  * a line running midway between two others is glass, and the cross lines divide it into panels.
  */
-export async function traceWalls(src: string, cmPerImagePx: number, dims?: Dim[], neo = false): Promise<{ walls: Wall[]; openings: Opening[]; neat?: boolean }> {
+export async function traceWalls(src: string, cmPerImagePx: number, dims?: Dim[], neo = false, pale = false): Promise<{ walls: Wall[]; openings: Opening[]; neat?: boolean }> {
   // Small pictures are enlarged first so thin walls keep both their lines.
   const im = await loadImage(src), up = Math.max(1, Math.min(3, cmPerImagePx / .62)), p = await readInk(src, up), K = cmPerImagePx * im.width / p.w, cm = (n: number) => n / K, raw = p.d.slice()
   dims ??= readDims(p).dims; if (neo) eraseAll(p, dims, K); else eraseDims(p, dims);
@@ -132,7 +132,7 @@ export async function traceWalls(src: string, cmPerImagePx: number, dims?: Dim[]
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (sol[y * W + x]) for (let v = -2; v <= 2; v++) for (let u = -2; u <= 2; u++) { const a = x + u, b = y + v; if (a >= 0 && b >= 0 && a < W && b < H) near[b * W + a] = 1 }
   const D = (x: number, y: number) => x < 0 || y < 0 || x >= W || y >= H || near[y * W + x] ? 0 : p.d[y * W + x], R = (x: number, y: number) => x < 0 || y < 0 || x >= W || y >= H ? 0 : raw[y * W + x]
   const runs = (hor: boolean) => scan((x, y) => D(x, y) > 70, W, H, hor, Math.max(6, cm(6)), cm(400), neo).filter(l => l.th < Math.max(8, cm(6))).map(l => { const c = Math.round(l.c), k = Math.ceil(l.th / 2) + 2, w: number[] = []; for (let m = l.a; m < l.b; m++) { let s = 0; for (let n = c - k; n <= c + k; n++) s += hor ? D(m, n) : D(n, m); w.push(s / 255) } return { l, w } })
-  const rh = runs(true), rv = runs(false), thr = weightSplit([...rh, ...rv].flatMap(r => r.w.filter((_, i) => i % 6 === 0)))
+  const rh = runs(true), rv = runs(false), thr = pale ? 0 : weightSplit([...rh, ...rv].flatMap(r => r.w.filter((_, i) => i % 6 === 0)))
   // Everything drawn with one pen, walls included: read again with rules that go by shape instead of line weight.
   if (!neo && !thr && dotted({ ...p, d: raw }, K).dims.length >= 3) return traceWalls(src, cmPerImagePx, dims, true)
   // Cut each run where its weight changes, so a wall line that becomes a window line is seen as two.
@@ -144,7 +144,9 @@ export async function traceWalls(src: string, cmPerImagePx: number, dims?: Dim[]
   const solidBars = (hor: boolean): Bar[] => scan((x, y) => !!sol[y * W + x], W, H, hor, cm(9), cm(25)).filter(l => l.th > cm(8) && l.th < cm(60) && len(l) > l.th * 1.1).map(l => ({ c: l.c, a: l.a, b: l.b, t: l.th, fixed: true, win: [] }))
   // Simple drawings fill thin walls in as one stroke: too thick for a pen line, too thin for a structural wall.
   const thinBars = (hor: boolean): Bar[] => { const at = (x: number, y: number) => y * W + x, on = (x: number, y: number) => { const i = at(x, y); return p.d[i] > 128 && !near[i] }; return scan(on, W, H, hor, cm(35), cm(25)).filter(l => l.th >= Math.max(4, cm(4)) && l.th < cm(12) && len(l) > l.th * 4).map(l => ({ c: l.c, a: l.a, b: l.b, t: l.th, fixed: false, win: [] })) }
-  const sh = solidBars(true), sv = solidBars(false), th = thinBars(true), tv = thinBars(false), filled = th.length + tv.length > 2
+  const sh = solidBars(true), sv = solidBars(false), th = pale ? [] : thinBars(true), tv = pale ? [] : thinBars(false), filled = th.length + tv.length > 2
+  // Darkening lets close window lines run together: far thinner than the real black walls, they are not structure.
+  if (pale) { const all = [...sh, ...sv], ts = all.filter(b => len(b) > cm(90)).map(b => b.t).sort((a, b) => a - b), mid = ts[ts.length >> 1] ?? 0; for (const bs of [sh, sv]) for (const b of bs) if (b.t < mid * .6 && len(b) > cm(30) && !bs.some(o => o.t > mid * .6 && Math.abs(o.c - b.c) < (o.t + b.t) / 2 + cm(3) && ov(o, b) > cm(8))) b.fixed = false }
   if (filled) {
     // A wall that runs on from the side of another shows up as two thin slices, one on top of the other.
     for (const [hor, thin, thick] of [[true, th, sh], [false, tv, sv]] as const) {
@@ -174,14 +176,16 @@ export async function traceWalls(src: string, cmPerImagePx: number, dims?: Dim[]
   // On these plans every line has one weight, so a short pair with no wall in line is a basin, a toilet or a frame.
   const real = (bs: Bar[], solid: Bar[]) => !neo ? bs : bs.filter(b => len(b) >= cm(70) || [...bs, ...solid].some(o => o !== b && Math.abs(o.c - b.c) < cm(4) && Math.abs(o.t - b.t) < cm(8) && ov(o, b) > -cm(130) && len(o) + len(b) > cm(70) && len(o) > cm(35)))
   const more = (bs: Bar[], thin: Bar[]) => [...bs, ...thin.filter(t => !bs.some(b => Math.abs(b.c - t.c) < (b.t + t.t) / 2 && ov(b, t) > .5 * len(t)))]
-  const hb = [...more(real(bars(cut(rh), true), sh), th), ...sh], vb = [...more(real(bars(cut(rv), false), sv), tv), ...sv]
+  // Two open door leaves, one on each side of a wall, are not the outline of a thicker window.
+  const leaves = (bs: Bar[]) => !neo ? bs : bs.filter(b => b.fixed || b.t < cm(16) || !bs.some(o => o !== b && !o.fixed && Math.abs(o.c - b.c) < cm(3) && b.t - o.t > cm(7) && ov(o, b) > .75 * len(b) && len(b) < cm(130) && Math.max(b.a - o.a, o.b - b.b) > cm(25)))
+  const hb = [...more(real(leaves(bars(cut(rh), true)), sh), th), ...sh], vb = [...more(real(leaves(bars(cut(rv), false)), sv), tv), ...sv]
   type Seg = Bar & { hor: boolean; only?: boolean; ops: { a: number; b: number; kind: 'door' | 'gap' | 'window'; flip?: boolean; hinge?: boolean; panels?: number; vent?: boolean }[] }
   /** What fills a break in a wall: a door swing, a dashed high window, or nothing. */
   let score = 0; const dash = neo ? .5 : .6, sets = !neo ? [0] : [0, cm(4), cm(8)]
-  const fill = (hor: boolean, c: number, t: number, a: number, b: number): Seg['ops'][number] => {
+  const fill = (hor: boolean, c: number, t: number, a: number, b: number, least = .6): Seg['ops'][number] => {
     const g = b - a, hit = (m: number, n: number) => { for (let v = -3; v <= 3; v++) for (let u = -3; u <= 3; u++) if ((hor ? R(Math.round(m) + u, Math.round(n) + v) : R(Math.round(n) + v, Math.round(m) + u)) > 70) return true; return false }
     let s = 0, op: Seg['ops'][number] = { a, b, kind: 'gap' }
-    for (const set of sets) for (const far of [false, true]) for (const side of [-1, 1]) for (const face of [-t / 2, 0, t / 2]) for (let r = g * .6; r <= g * 1.06; r += g * .02) { const d = far ? -1 : 1, m0 = (far ? b : a) + d * set; let k = 0; for (let i = 2; i < 24; i++) { const th = (i / 25) * Math.PI / 2; if (hit(m0 + d * Math.cos(th) * r, c + face + side * Math.sin(th) * r)) k++ } if (neo && k / 22 > s) for (let i = 4; i < 22; i++) { const th = (i / 25) * Math.PI / 2; if (hit(m0 + d * Math.cos(th) * r * .85, c + face + side * Math.sin(th) * r * .85)) k -= .7 } if (k / 22 > s) { s = k / 22; op = { a, b, kind: 'door', ...(far ? { hinge: true } : {}), ...((side < 0) === hor ? { flip: true } : {}) } } }
+    for (const set of sets) for (const far of [false, true]) for (const side of [-1, 1]) for (const face of [-t / 2, 0, t / 2]) for (let r = g * least; r <= g * 1.06; r += g * .02) { const d = far ? -1 : 1, m0 = (far ? b : a) + d * set; let k = 0; for (let i = 2; i < 24; i++) { const th = (i / 25) * Math.PI / 2; if (hit(m0 + d * Math.cos(th) * r, c + face + side * Math.sin(th) * r)) k++ } if (neo && k / 22 > s) for (let i = 4; i < 22; i++) { const th = (i / 25) * Math.PI / 2; if (hit(m0 + d * Math.cos(th) * r * .85, c + face + side * Math.sin(th) * r * .85)) k -= .7 } if (k / 22 > s) { s = k / 22; op = { a, b, kind: 'door', ...(far ? { hinge: true } : {}), ...((side < 0) === hor ? { flip: true } : {}) } } }
     score = s; let k = 0, z = 0; for (let m = a + 3; m < b - 3; m += 2) { z++; if (hit(m, c)) k++ } return k > .55 * z && g > cm(30) && g < cm(100) ? { a, b, kind: 'window', vent: true } : s > dash && g > cm(50) ? op : { a, b, kind: 'gap' }
   }
   const chain = (B: Bar[], hor: boolean, cross: Bar[]): Seg[] => {
@@ -210,12 +214,18 @@ export async function traceWalls(src: string, cmPerImagePx: number, dims?: Dim[]
       for (const [lo, hi, e] of [[o.b, s.a, 'a'], [s.b, o.a, 'b']] as const) { const g = hi - lo; if (g < cm(55) || g > cm(115) || segs.some(k => k !== s && k !== o && k.hor === s.hor && Math.abs(k.c - s.c) < cm(15) && ov(k, { a: lo, b: hi }) > cm(10)) || !spans(s.hor, s.c - o.t / 2 - cm(4), s.c + o.t / 2 + cm(4), lo + cm(10), hi - cm(10))) continue; s.ops.push({ a: lo, b: hi, kind: 'door' }); s[e] = e === 'a' ? lo : hi; held.set(s, e) }
     }
     // The front door: two frame lines as far apart as the wall is thick, with a door swing on either side.
+    // Between two black walls the frame itself looks like a stretch of thick wall.
+    const block = (k: Seg, p: Line, q: Line) => !k.fixed && !k.win.length && !k.ops.length && Math.abs(k.c - (p.c + q.c) / 2) < cm(4) && Math.abs(k.t - (q.c - p.c)) < cm(6) && k.a > Math.min(p.a, q.a) - cm(30) && k.b < Math.max(p.b, q.b) + cm(30)
     for (const hor of [true, false]) { const ls = all(hor).filter(l => len(l) > cm(85) && len(l) < cm(175)); let done = false
-      for (const p of ls) for (const q of ls) { const t = q.c - p.c, a = Math.max(p.a, q.a), b = Math.min(p.b, q.b); if (done || t < cm(18) || t > cm(36) || b - a < cm(85) || Math.abs(p.a - q.a) > cm(12) || Math.abs(p.b - q.b) > cm(12) || segs.some(k => k.hor === hor && Math.abs(k.c - (p.c + q.c) / 2) < cm(20) && ov(k, { a, b }) > cm(30))) continue
+      for (const p of ls) for (const q of ls) { const t = q.c - p.c, a = Math.max(p.a, q.a), b = Math.min(p.b, q.b); if (done || t < cm(18) || t > cm(40) || b - a < cm(85) || Math.abs(p.a - q.a) > cm(12) || Math.abs(p.b - q.b) > cm(12) || segs.some(k => k.hor === hor && !block(k, p, q) && Math.abs(k.c - (p.c + q.c) / 2) < cm(20) && ov(k, { a, b }) > cm(30))) continue
         const c = (p.c + q.c) / 2, op = fill(hor, c, t, a, b); if (op.kind !== 'door' || score < .7) continue; done = true
+        // The frame is the door, and an open leaf that ends in mid-air is not a wall.
+        segs = segs.filter(k => !block(k, p, q) && (k.fixed || k.hor === hor || k.ops.length || k.win.length || len(k) > (b - a) * 1.1 || Math.min(Math.abs(k.c - a), Math.abs(k.c - b)) > cm(22) || (() => { const up = k.b < c + cm(26), down = k.a > c - cm(26), end = up ? k.a : k.b; return !up && !down || Math.min(Math.abs(k.a - c), Math.abs(k.b - c)) > cm(30) || segs.some(o => o.hor === hor && Math.abs(o.c - end) < cm(16) && o.a < k.c + cm(16) && o.b > k.c - cm(16)) })()))
         const n: Seg = { c, a, b, t: Math.min(t, cm(20)), fixed: false, win: [], hor, ops: [op] }
         for (const e of ['a', 'b'] as const) { const d = e === 'a' ? -1 : 1, near = (m: number) => (m - n[e]) * d
           const wall = segs.filter(k => k.hor !== hor && near(k.c) > -cm(5) && near(k.c) < cm(36) && k.a < c + cm(30) && k.b > c - cm(30)).sort((x, y) => near(x.c) - near(y.c))[0]; if (wall) { n[e] = wall.c; if (wall.a > c) wall.a = c; if (wall.b < c) wall.b = c; if (!wall.fixed) for (const l of all(!hor)) if (Math.abs(l.c - wall.c) < wall.t / 2 + cm(3) && ov(l, wall) > .6 * len(wall)) { wall.a = Math.min(wall.a, l.a); wall.b = Math.max(wall.b, l.b) } continue }
+          // A black wall in line with the door carries it.
+          const line = segs.find(k => k.fixed && k.hor === hor && Math.abs(k.c - c) < k.t / 2 && Math.abs((e === 'a' ? k.b : k.a) - n[e]) < cm(36)); if (line) { n[e] = e === 'a' ? line.b : line.a; continue }
           // No whole wall beside it: follow the face that runs on from the frame.
           const face = all(!hor).filter(l => near(l.c) > cm(3) && near(l.c) < cm(50) && l.a < c + cm(30) && l.b > c - cm(30) && len(l) > cm(60)).sort((x, y) => len(y) - len(x))[0]; if (!face) continue
           const up = c - face.a > face.b - c, w: Seg = { c: face.c, a: up ? face.a : c, b: up ? c : face.b, t: cm(10), fixed: false, win: [], hor: !hor, ops: [] }; n[e] = face.c; segs.push(w) }
@@ -223,6 +233,8 @@ export async function traceWalls(src: string, cmPerImagePx: number, dims?: Dim[]
     // A large window drawn as a narrow pane inside the thickness of the wall.
     for (const s of segs) if (!s.fixed && !s.win.length && !s.ops.length && s.t > cm(16)) { const inn = all(s.hor).filter(l => Math.abs(l.c - s.c) < s.t / 2 - cm(3) && ov(l, s) > .6 * len(s) && len(l) > cm(80)); if (inn.length === 2 && Math.abs(inn[0].c + inn[1].c - 2 * s.c) < cm(5)) s.win.push({ a: Math.max(inn[0].a, inn[1].a), b: Math.min(inn[0].b, inn[1].b), panels: Math.max(1, Math.round(len(inn[0]) / cm(75))) }) }
   }
+  // Small thin black marks beside the real structure are fittings.
+  if (neo) { const ts = segs.filter(s => s.fixed && len(s) > cm(90)).map(s => s.t).sort((a, b) => a - b), mid = ts[ts.length >> 1] ?? 0; segs = segs.filter(s => !s.fixed || s.ops.length || s.t > mid * .6 || len(s) > cm(70)) }
   // Join ends to the walls they meet; a wider break that a door or a face line spans becomes an opening.
   const reach = (s: Seg, end: 'a' | 'b') => {
     const d = end === 'a' ? -1 : 1, e = s[end], hits = segs.filter(o => o.hor !== s.hor && s.c > o.a - s.t / 2 - cm(8) && s.c < o.b + s.t / 2 + cm(8)).map(o => ({ o, g: (o.c - e) * d - o.t / 2 })).filter(h => h.g > -h.o.t - cm(12) && h.g < cm(135) && (!neo || !s.fixed || h.o.fixed || h.g > 0)).sort((x, y) => Math.abs(x.g) - Math.abs(y.g)); const h = hits[0]; if (!h) return false
@@ -241,12 +253,15 @@ export async function traceWalls(src: string, cmPerImagePx: number, dims?: Dim[]
     const black = (hor: boolean, c: number, a: number, b: number) => { let k = 0, t = 0; for (let m = Math.min(a, b); m <= Math.max(a, b); m++) { t++; if ((hor ? R(Math.round(m), Math.round(c)) : R(Math.round(c), Math.round(m))) > 128) k++ } return !t || k > .9 * t }
     const jog = (hor: boolean, c: number, a: number, b: number, t: number) => jogs.push({ c, a: Math.min(a, b), b: Math.max(a, b), t, fixed: false, win: [], hor, ops: [] }), on = (s: Seg, e: 'a' | 'b') => [...segs, ...jogs].some(o => o !== s && o.hor !== s.hor && Math.abs(o.c - s[e]) < 2 && s.c > o.a - 2 && s.c < o.b + 2)
     for (const s of segs) for (const e of ['a', 'b'] as const) {
-      if (on(s, e)) continue; const g = cm(4), over = segs.filter(o => o !== s && o.fixed && o.hor !== s.hor && s.c > o.a - g && s.c < o.b + g && Math.abs(o.c - s[e]) < o.t / 2 + cm(s.fixed ? 40 : 4) && (Math.abs(o.c - s[e]) < o.t / 2 + g || black(s.hor, s.c, s[e], o.c))).sort((x, y) => Math.abs(x.c - s[e]) - Math.abs(y.c - s[e]))[0]
+      // A stub of window frame is not something a wall can end on.
+      const g = cm(4), stub = (o: Seg) => s.win.length > 0 && !o.fixed && len(o) < cm(60); if ([...segs, ...jogs].some(o => o !== s && o.hor !== s.hor && !stub(o) && Math.abs(o.c - s[e]) < 2 && s.c > o.a - 2 && s.c < o.b + 2)) continue; const over = segs.filter(o => o !== s && o.fixed && o.hor !== s.hor && s.c > o.a - g && s.c < o.b + g && Math.abs(o.c - s[e]) < o.t / 2 + cm(s.fixed ? 40 : 4) && (Math.abs(o.c - s[e]) < o.t / 2 + g || black(s.hor, s.c, s[e], o.c))).sort((x, y) => Math.abs(x.c - s[e]) - Math.abs(y.c - s[e]))[0]
       if (over) { s[e] = over.c; tied.get(s)!.add(e); continue }
+      // A frame post hides the last few centimetres before a black wall: no home has a slit there.
+      const d = e === 'a' ? -1 : 1, post = s.fixed || !s.win.length && len(s) < cm(60) ? undefined : segs.filter(o => o !== s && o.fixed && o.hor !== s.hor && s.c > o.a - g && s.c < o.b + g && (o.c - s[e]) * d > 0 && (o.c - s[e]) * d < o.t / 2 + cm(18)).sort((x, y) => (x.c - y.c) * d)[0]; if (post) { s[e] = post.c; tied.get(s)!.add(e); continue }
       const line = segs.find(o => o !== s && o.fixed && o.hor === s.hor && Math.abs(o.c - s.c) < o.t / 2 + g && s[e] > o.a - cm(28) && s[e] < o.b + cm(28) && black(s.hor, o.c, s[e], Math.max(o.a, Math.min(o.b, s[e])))); if (!line) continue
       s[e] = Math.max(line.a, Math.min(line.b, s[e])); tied.get(s)!.add(e); if (Math.abs(line.c - s.c) > 1) jog(!s.hor, s[e], s.c, line.c, cm(12))
     }
-    segs.forEach((s, i) => { for (const o of segs.slice(i + 1)) if (s.fixed && o.fixed && s.hor === o.hor && Math.min(len(s), len(o)) < cm(60) && Math.abs(Math.abs(s.c - o.c) - (s.t + o.t) / 2) < cm(5) && ov(s, o) > cm(8)) { const m = (Math.max(s.a, o.a) + Math.min(s.b, o.b)) / 2; if (black(!s.hor, m, s.c, o.c)) jog(!s.hor, m, s.c, o.c, cm(12)) } })
+    segs.forEach((s, i) => { for (const o of segs.slice(i + 1)) if (s.fixed && o.fixed && s.hor === o.hor && (Math.min(len(s), len(o)) < cm(60) || Math.min(s.t, o.t) < .6 * Math.max(s.t, o.t) && Math.min(len(s), len(o)) < cm(150)) && Math.abs(Math.abs(s.c - o.c) - (s.t + o.t) / 2) < cm(5) && ov(s, o) > cm(8)) { const m = (Math.max(s.a, o.a) + Math.min(s.b, o.b)) / 2; if (black(!s.hor, m, s.c, o.c)) jog(!s.hor, m, s.c, o.c, cm(12)) } })
     segs = segs.filter(s => s.fixed || s.ops.length || s.win.length || len(s) > cm(40) || s.t < cm(16) || (on(s, 'a') && on(s, 'b')))
     // Rails and ledges drawn just outside a window are not walls.
     segs = segs.filter(s => s.fixed || s.win.length || s.ops.length || !segs.some(o => o !== s && !o.fixed && o.win.length && o.hor === s.hor && Math.abs(o.c - s.c) < cm(50) && ov(o, s) > .6 * len(s)))
@@ -261,8 +276,11 @@ export async function traceWalls(src: string, cmPerImagePx: number, dims?: Dim[]
     // A door across a passage, hung between two walls that face each other.
     for (const p of segs.slice()) for (const o of segs.slice()) {
       const lo = p.c + p.t / 2, hi = o.c - o.t / 2, g = hi - lo, from = Math.max(p.a, o.a), to = Math.min(p.b, o.b); if (p.hor !== o.hor || g < cm(70) || g > cm(125) || to - from < cm(10)) continue
-      let best = 0, at = 0, op: Seg['ops'][number] | undefined; for (let m = from; m <= to; m += 3) { const f = fill(!p.hor, m, cm(6), lo, hi); if (f.kind === 'door' && score > best) { best = score; at = m; op = f } }
+      let best = 0, at = 0, op: Seg['ops'][number] | undefined; for (let m = from; m <= to; m += 3) { const f = fill(!p.hor, m, cm(6), lo, hi, .8); if (f.kind === 'door' && score > best) { best = score; at = m; op = f } }
       // One swing is one door: skip it when a wall beside the passage already has that door.
+      // Another wall may have claimed this swing as its own door: the better fit keeps it.
+      const rivals = !op || best < .85 ? [] : segs.filter(k => !k.fixed && !k.win.length && k.hor !== p.hor && Math.abs(k.c - at) < cm(130) && k.ops.some(z => z.kind !== 'window' && ov(z, { a: lo, b: hi }) > .5 * g) && (fill(k.hor, k.c, cm(6), lo, hi, .8), score < best - .1))
+      for (const k of rivals) { k.ops = k.ops.filter(z => ov(z, { a: lo, b: hi }) <= 0); if (k.a < lo - cm(20)) { k.b = p.c; tied.get(k)?.add('b') } else if (k.b > hi + cm(20)) { k.a = o.c; tied.get(k)?.add('a') } else segs = segs.filter(s => s !== k) }
       const mid = op && { m: at, n: (lo + hi) / 2 }; if (mid && segs.some(k => k.hor === p.hor && k.ops.some(z => z.kind === 'door' && Math.abs(k.c - mid.n) < g * .5 + cm(25) && z.a - cm(14) < mid.m && z.b + cm(14) > mid.m && score < 2 && Math.abs(k.c - (Math.abs(k.c - lo) < Math.abs(k.c - hi) ? lo : hi)) < cm(25) && z.b - z.a > .6 * g))) continue
       if (!op || best < .75 || segs.some(k => k.hor !== p.hor && k.c > at - cm(60) && k.c < at + cm(60) && ov(k, { a: lo, b: hi }) > .5 * g)) continue
       const n: Seg = { c: at, a: p.c, b: o.c, t: Math.min(p.t, o.t, cm(12)), fixed: false, win: [], hor: !p.hor, ops: [op] }; segs.push(n); tied.set(n, new Set(['a', 'b']))
@@ -280,6 +298,13 @@ export async function traceWalls(src: string, cmPerImagePx: number, dims?: Dim[]
   // A door hangs between two things. Where the wall ends in mid-air just past it, the line of a printed length or a toilet was taken for a door.
   const ends = (s: Seg, e: 'a' | 'b') => segs.some(o => o !== s && (o.hor !== s.hor ? Math.abs(o.c - s[e]) < o.t / 2 + cm(8) && s.c > o.a - cm(12) && s.c < o.b + cm(12) : Math.abs(o.c - s.c) < (o.t + s.t) / 2 && Math.min(Math.abs(o.a - s[e]), Math.abs(o.b - s[e])) < cm(12)))
   segs = segs.filter(s => s.fixed || s.win.length || !s.ops.some(g => g.kind === 'door' && (g.a - s.a < cm(40) && !ends(s, 'a') || s.b - g.b < cm(40) && !ends(s, 'b'))))
+  if (neo) {
+    // An open door leaf: it ends in mid-air, and the swing starts from that end.
+    segs = segs.filter(s => { if (s.fixed || len(s) < cm(60) || len(s) > cm(125) || s.ops.some(o => o.kind === 'door')) return true; const fa = ends(s, 'a'), fb = ends(s, 'b'); if (fa === fb) return true
+      const c = fa ? s.a : s.b, d = fa ? 1 : -1; let best = 0; for (const z of [-s.t / 2, 0, s.t / 2]) for (let q = -cm(18); q <= cm(18); q += cm(2)) for (const side of [-1, 1]) for (let r = len(s) * .75; r <= len(s) * 1.1; r += len(s) * .025) { let k = 0; for (let i = 4; i < 23; i++) { const th = (i / 25) * Math.PI / 2, m = Math.round(c + q + d * Math.sin(th) * r), n = Math.round(s.c + z + side * Math.cos(th) * r); let on = false; for (let v = -2; v <= 2 && !on; v++) for (let u = -2; u <= 2 && !on; u++) on = (s.hor ? R(m + u, n + v) : R(n + v, m + u)) > 70; if (on) k++ } best = Math.max(best, k / 19) } return best < .85 })
+    // The door leaf hides a little of its own opening: door and sliver are one opening.
+    for (const s of segs) for (const d of s.ops.filter(o => o.kind === 'door')) for (const g of s.ops.filter(o => o.kind === 'gap')) if (g.b - g.a < cm(35) && Math.min(Math.abs(g.b - d.a), Math.abs(d.b - g.a)) < cm(14) && Math.max(g.b, d.b) - Math.min(g.a, d.a) < cm(125)) { d.a = Math.min(g.a, d.a); d.b = Math.max(g.b, d.b); s.ops = s.ops.filter(o => o !== g) }
+  }
   const walls: Wall[] = [], openings: Opening[] = [], q = (n: number) => +(n * K).toFixed(1)
   for (const s of [...segs, ...jogs.filter(j => segs.some(o => touch(j, o)))]) {
     const P = (m: number): Pt => s.hor ? { x: q(m), y: q(s.c) } : { x: q(s.c), y: q(m) }, w: Wall = { id: uid(), a: P(s.a), b: P(s.b), t: Math.max(6, Math.round(s.t * K)), ...(s.fixed ? { fixed: true } : {}) }; if (dist(w.a, w.b) < 1) continue; walls.push(w)
