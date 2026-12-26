@@ -235,3 +235,4 @@ dialog .row.photo{position:sticky;bottom:-1px;background:#fff;padding:10px 0;z-i
 
 .tipbox.under{flex-wrap:wrap}.tipbox.under>div{flex:1;min-width:0}.tipbox.under>button{flex:1 0 100%;white-space:nowrap}
 .miniplan.broken{display:grid;place-items:center;color:var(--ink2);background:var(--soft)}.levels button:disabled{opacity:.45}
+.pagesrow{align-items:center;justify-content:center;gap:14px}

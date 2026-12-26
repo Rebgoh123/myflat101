@@ -27,6 +27,8 @@ npm install
 npm run dev
 ```
 
+It opens at http://localhost:5188. `npm test` runs the automatic checks.
+
 `npm run build` makes a website in `dist/web` and a single file, `dist/Myflat101.html`, that opens with a double-click.
 
 ## Optional: realistic 360° tours with Blender

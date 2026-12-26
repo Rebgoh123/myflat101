@@ -3,18 +3,22 @@ import { comps, dotted, labels, readDims, type Dim, type Ink } from './dims'
 /** Loads a picture. `decode()` would stall while the tab is in the background. */
 export const loadImage = (src: string) => new Promise<HTMLImageElement>((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = no; im.src = src })
 /** Reads a floor plan picture without any AI: finds solid bars and pairs of parallel lines, then joins them into walls. */
-export async function loadPlan(file: File): Promise<{ src: string; w: number; h: number }> {
-  let cv = document.createElement('canvas')
+/** One page of an uploaded file. A PDF may have more, which can be turned to. */
+export type Page = { src: string; w: number; h: number; file?: File; page?: number; pages?: number }
+/** Why a file did not open, in words that help. */
+export const whyNot = (f: File, e: unknown, home = false) => (e as Error)?.name === 'PasswordException' ? 'That PDF has a password. Save a copy without one, then upload that.' : /\.hei[cf]$/i.test(f.name) ? 'This browser cannot open iPhone HEIC photos. Save the photo as JPG first, or upload a screenshot of it.' : home && /\.json$/i.test(f.name) ? 'That is not a Myflat101 project file, or it is damaged.' : `That file could not be opened. Use a PDF, JPG${home ? ', PNG or a Myflat101 project file' : ' or PNG'}.`
+export async function loadPlan(file: File, at = 1): Promise<Page> {
+  let pages = 1, cv = document.createElement('canvas')
   if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
     const [pdf, worker] = await Promise.all([import('pdfjs-dist/legacy/build/pdf.mjs'), import('pdfjs-dist/legacy/build/pdf.worker.mjs' as string)])
     ;(globalThis as any).pdfjsWorker = worker
-    const job = pdf.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }), doc = await job.promise, page = await doc.getPage(1), v0 = page.getViewport({ scale: 1 }), v = page.getViewport({ scale: 4800 / Math.max(v0.width, v0.height) })
-    cv.width = v.width; cv.height = v.height; await page.render({ canvas: cv, canvasContext: cv.getContext('2d')!, viewport: v, intent: 'print' }).promise; job.destroy().catch(() => {})
+    const job = pdf.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }), doc = await job.promise, page = await doc.getPage(Math.min(at, doc.numPages)), v0 = page.getViewport({ scale: 1 }), v = page.getViewport({ scale: 4800 / Math.max(v0.width, v0.height) })
+    cv.width = v.width; cv.height = v.height; await page.render({ canvas: cv, canvasContext: cv.getContext('2d')!, viewport: v, intent: 'print' }).promise; pages = doc.numPages; job.destroy().catch(() => {})
   } else {
     const im = await createImageBitmap(file), k = Math.min(1, 3000 / Math.max(im.width, im.height)); cv.width = im.width * k; cv.height = im.height * k
     const c = cv.getContext('2d')!; c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height); c.drawImage(im, 0, 0, cv.width, cv.height)
   }
-  cv = paper(cv); return { src: cv.toDataURL('image/png'), w: cv.width, h: cv.height }
+  cv = paper(cv); return { src: cv.toDataURL('image/png'), w: cv.width, h: cv.height, file, page: at, pages }
 }
 /** A phone screenshot has dark bars around the page: keep only the page itself. */
 function paper(cv: HTMLCanvasElement) {

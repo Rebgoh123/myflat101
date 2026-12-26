@@ -21,6 +21,8 @@ export function Dye({ id, label, v, on }: { id?: string; label: string; v: strin
   useEffect(() => { const i = el.current!, q = r.current, end = () => { const c = q.next; q.next = null; if (c !== null) oneStep(q.run, () => q.on(c)); q.run = { past: null }; setT(null) }; i.addEventListener('change', end); return () => { i.removeEventListener('change', end); end() } }, [])
   return <input ref={el} id={id} type="color" aria-label={label} value={t ?? v} onChange={e => { setT(e.target.value); r.current.next = e.target.value; if (!r.current.busy) go() }} />
 }
+/** A name being typed. All of it is one step for Undo. */
+export function Typed({ on, ...o }: { on: (v: string) => void } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'onChange' | 'onBlur'>) { const run = useRef({ past: null as Doc[] | null }); return <input {...o} onChange={e => { const v = e.target.value; oneStep(run.current, () => on(v)) }} onBlur={() => { run.current = { past: null } }} /> }
 /** A box to type or paste a colour code into. */
 export function Code({ id, v, on }: { id: string; v?: string; on: (c: string) => void }) {
   const [t, setT] = useState(''), [bad, setBad] = useState(false), use = () => { const c = readColour(t); setBad(!c); if (c) { on(c); setT('') } }

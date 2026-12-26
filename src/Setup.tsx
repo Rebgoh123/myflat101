@@ -6,7 +6,7 @@ import { begun } from './flow'
 import { analyse, syncRooms, type Graph } from './model'
 import { call, guess, readNames, unnamed, useOf, USES } from './rooms'
 import { useStore } from './store'
-import { loadPlan, crop } from './trace'
+import { crop, loadPlan, whyNot, type Page } from './trace'
 import { split } from './walls'
 
 /** Goes to the question about rooms, with a guess already filled in. */
@@ -19,9 +19,9 @@ export function askRooms(graph: Graph): boolean {
 export const next = (graph: Graph) => { if (!graph.faces.some(f => f.room && unnamed(f.room)) || askRooms(graph)) begun() }
 
 function OtherPicture() {
-  const file = useRef<HTMLInputElement>(null), [cut, setCut] = useState<{ src: string; w: number; h: number } | null>(null), s = useStore.getState()
-  return <><button className="wide" onClick={() => file.current!.click()}><I.Upload size={17} />Upload a different picture</button><input ref={file} id="again-file" type="file" hidden accept=".pdf,image/*" onChange={async e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) try { setCut(await loadPlan(f)) } catch { s.say('That file could not be opened. Use a PDF, JPG or PNG.') } }} />
-    {cut && <Crop {...cut} close={() => setCut(null)} done={async r => { const c = await crop(cut.src, r); s.edit(l => { l.underlay = { src: c.src, x: 0, y: 0, w: 1200, h: (1200 * c.h) / c.w, opacity: .75, visible: true } }); s.set({ stage: 'reading', tool: 'select' }) }} />}</>
+  const file = useRef<HTMLInputElement>(null), [cut, setCut] = useState<Page | null>(null), s = useStore.getState()
+  return <><button className="wide" onClick={() => file.current!.click()}><I.Upload size={17} />Upload a different picture</button><input ref={file} id="again-file" type="file" hidden accept=".pdf,image/*" onChange={async e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) try { setCut(await loadPlan(f)) } catch (e) { s.say(whyNot(f, e)) } }} />
+    {cut && <Crop {...cut} close={() => setCut(null)} done={async (r, src) => { const c = await crop(src, r); s.edit(l => { l.underlay = { src: c.src, x: 0, y: 0, w: 1200, h: (1200 * c.h) / c.w, opacity: .75, visible: true } }); s.set({ stage: 'reading', tool: 'select' }) }} />}</>
 }
 const Draw = () => <button className="wide" onClick={() => useStore.setState({ stage: null, tool: 'wall' })}><I.PencilRuler size={17} />Draw the walls myself</button>
 

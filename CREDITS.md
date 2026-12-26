@@ -8,7 +8,7 @@ Resized and recoloured for this app.
 - **Sky:** kloofendal_48d_partly_cloudy_puresky
 
 ## Made for this app
-The beds, bedding, boucle, travertine and marble veins come from the scripts in `tools`. All other furniture is drawn in code.
+The beds, bedding, boucle, travertine and marble veins come from the scripts in `tools`. All other furniture is drawn in code. The pictures of themes, of the example home and of the 360° view, and the ones in `docs`, were made with Myflat101 itself.
 
 ## Software
 React, three.js, three-mesh-bvh, three-gpu-pathtracer, zustand and immer (MIT), lucide (ISC), pdf.js (Apache-2.0), and the Geist typeface (SIL Open Font Licence 1.1). Better pictures can use [Blender](https://www.blender.org), which is installed separately.

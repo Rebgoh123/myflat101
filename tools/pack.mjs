@@ -12,6 +12,6 @@ if (fs.readdirSync(A).filter(f => f.endsWith('.js')).length !== 1) throw Error('
 html = html.replace(/<script type="module"[^>]*><\/script>/, '').replace(/<link rel="stylesheet"[^>]*>/, () => `<style>${css.replace(/<\/style/gi, '<\\/style')}</style>`)
 // Several homes can go in, separated by |. The first one opens.
 const homes = a => { const F = a.split('|').map(f => fs.readFileSync(f, 'utf8')); return F.length > 1 ? `{"homes":[${F.join(',')}]}` : F[0] }
-const pre = process.argv[2] ? `<script id="preload" type="application/json">${homes(process.argv[2]).replace(/</g, '\\u003c')}</script>\n<meta id="has-3d">\n` : '' // the private file is for a computer that already has the AI
+const pre = process.argv[2] ? `<script id="preload" type="application/json">${homes(process.argv[2]).replace(/</g, '\\u003c')}</script>\n<meta id="has-3d">\n` : '' // a file with homes in it is made for a computer that already has the photo tool
 html = html.replace('</body>', () => `${pre}${data}<script type="module">${js.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--')}</script>\n</body>`)
 fs.mkdirSync('dist', { recursive: true }); fs.writeFileSync(process.argv[3] ?? 'dist/Myflat101.html', html); console.log(process.argv[3] ?? 'dist/Myflat101.html', (html.length / 1e6).toFixed(1) + ' MB', 'code ' + (js.length / 1e6).toFixed(1) + ' MB')
