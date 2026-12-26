@@ -11,8 +11,27 @@ export const walkIn = (r?: { name: string }) => !!r && /walk-in/i.test(r.name)
 export const usable = (f: Face) => !!f.room && (f.room.type !== 'other' || walkIn(f.room))
 const copy = (L: Level): Level => { const { underlay: _, ...rest } = L; return JSON.parse(JSON.stringify(rest)) }
 const kept = (i: Item) => !!i.lock || ((i.kind === 'boxup' || i.kind === 'made') && !i.auto)
+const planOf = ({ walls, openings, rooms }: Plan): Plan => JSON.parse(JSON.stringify({ walls, openings, rooms }))
+/** Are these the same walls and doors, give or take a little tidying? */
+export function samePlan(a: Plan, b: Plan) {
+  const W = (p: Plan) => p.walls.filter(w => !w.open && dist(w.a, w.b) > 5), A = W(a), B = W(b), near = (p: Pt, q: Pt) => dist(p, q) < 4
+  return A.length === B.length && a.openings.length === b.openings.length && A.every(w => { const v = B.find(v => v.id === w.id); return !!v && (near(v.a, w.a) && near(v.b, w.b) || near(v.a, w.b) && near(v.b, w.a)) }) && a.openings.every(o => b.openings.some(q => q.id === o.id && q.wall === o.wall && q.kind === o.kind && Math.abs(q.at - o.at) < 4 && Math.abs(q.w - o.w) < 4))
+}
+/** The home on the given walls, with the colours and the names its rooms have now. */
+export const onWalls = (L: Level, p: Plan): Level => { const q = planOf(p); return { ...L, ...q, rooms: q.rooms.map(r => { const c = L.rooms.find(c => c.id === r.id), n = L.first?.now.rooms.find(c => c.id === r.id); return c ? { ...c, x: r.x, y: r.y, type: r.type, want: r.want, name: n && n.name !== c.name ? c.name : r.name } : r }) } }
+/** Where ideas for a layout start: the walls the last layout was made from, unless somebody changed walls since. */
+export const startOf = (L: Level): Level => L.first && samePlan(L.first.now, L) ? onWalls(L, L.first.base) : { ...L }
+/** Remembers the walls a layout started from. */
+export const remember = (L: Level, base: Plan, now: Plan) => ({ own: L.first?.own ?? planOf(base), base: planOf(base), now: planOf(now) })
 /** Furnishes a room, or, when `turned`, finds the best way that is clearly different from the usual one. */
-export function arrange(L: Level, f: Face, mine: Item[], turned: boolean) { const a = furnishRoom(L, f, mine); if (!turned || !f.room || !['living', 'dining', 'bedroom'].includes(f.room.type)) return a; const b = furnishRoom(L, f, mine, a.items); return b.missed.length > a.missed.length ? a : b }
+export function arrange(L: Level, f: Face, mine: Item[], turned: boolean) {
+  // Another theme on the same walls puts everything in the same places, so that is worked out only once.
+  const key = JSON.stringify([f.room?.id, turned, L.height, L.walls, L.openings, L.rooms.map(({ style: _s, wall: _w, floor: _f, floorKind: _k, ...r }) => r), mine.map(i => [i.kind, i.x, i.y, i.w, i.d, i.h, i.elev, i.rot])]), had = known.get(key)
+  const r = had ?? work(L, f, mine, turned); known.delete(key); known.set(key, r); if (known.size > 40) known.delete(known.keys().next().value!)
+  return { items: r.items.map(i => ({ ...structuredClone(i), id: uid() })), missed: [...r.missed] }
+}
+const known = new Map<string, { items: Item[]; missed: string[] }>()
+function work(L: Level, f: Face, mine: Item[], turned: boolean) { const a = furnishRoom(L, f, mine); if (!turned || !f.room || !['living', 'dining', 'bedroom'].includes(f.room.type)) return a; const b = furnishRoom(L, f, mine, a.items); return b.missed.length > a.missed.length ? a : b }
 function fill(L: Level, turned = false) { const g = analyse(L), own = L.items.filter(kept), items = [...own], missed: string[] = []; for (const f of g.faces) if (usable(f)) { const r = arrange({ ...L, items: own }, f, own.filter(i => faceAt(g, i) === f), turned); items.push(...r.items); missed.push(...r.missed) } return { items, missed } }
 
 const spot = (L: Level, o: Level['openings'][number]) => { const w = L.walls.find(w => w.id === o.wall)!, n = dist(w.a, w.b) || 1; return { x: w.a.x + (w.b.x - w.a.x) * o.at / n, y: w.a.y + (w.b.y - w.a.y) * o.at / n } }

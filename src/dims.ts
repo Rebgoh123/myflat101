@@ -19,10 +19,12 @@ const grid = (p: Ink, c: Comp) => { const g = new Float32Array(GW * GH), n = new
   for (let k = 0; k < g.length; k++) g[k] /= n[k]; const o = new Float32Array(g.length); let m = 0
   for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) { let s = 0, t = 0; for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) { const a = i + u, b = j + v; if (a < 0 || b < 0 || a >= GW || b >= GH) continue; const q = u || v ? .5 : 1; s += g[b * GW + a] * q; t += q } o[j * GW + i] = s / t; m += s / t }
   m /= o.length; let e = 0; for (let k = 0; k < o.length; k++) { o[k] -= m; e += o[k] * o[k] } e = Math.sqrt(e) || 1; for (let k = 0; k < o.length; k++) o[k] /= e; return o }
+/** A small sheet to draw letters on, also away from the page. */
+export function sheet(w: number, h: number) { const c = typeof document === 'undefined' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h }); return c.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D }
 type Tpl = { ch: string; g: Float32Array; r: number }
 let bank: Tpl[] | undefined
 const templates = (): Tpl[] => bank ??= (() => {
-  const out: Tpl[] = [], c = document.createElement('canvas'); c.width = 90; c.height = 110; const x = c.getContext('2d', { willReadFrequently: true })!
+  const out: Tpl[] = [], x = sheet(90, 110)
   for (const f of ['Arial', 'bold 60px Arial', '300 60px "Helvetica Neue"', '"Arial Narrow"', '"Courier New"', '"Times New Roman"', 'Verdana', '"Arial Rounded MT Bold"', 'Menlo']) for (const ch of '0123456789') {
     x.fillStyle = '#fff'; x.fillRect(0, 0, 90, 110); x.fillStyle = '#000'; x.font = /px/.test(f) ? f : '60px ' + f; x.fillText(ch, 20, 80); const d = x.getImageData(0, 0, 90, 110).data, p: Ink = { w: 90, h: 110, d: new Uint8Array(9900) }; for (let i = 0; i < 9900; i++) p.d[i] = 255 - d[i * 4]
     const b = comps(p, 100).sort((a, b) => b.n - a.n)[0]; if (b) out.push({ ch, g: grid(p, b), r: (b.x1 - b.x0 + 1) / (b.y1 - b.y0 + 1) })

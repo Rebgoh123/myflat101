@@ -18,7 +18,8 @@ import { askRooms } from './Setup'
 import { unnamed } from './rooms'
 import { assetUrl } from './files'
 import { before, chosen, mixed, THEMES } from './themes'
-import { layouts, walkIn, type Layout, wishes, wishful, type Wish } from './layouts'
+import { onWalls, samePlan, startOf, walkIn, type Layout, wishful, type Wish } from './layouts'
+import { planLayouts, planWishes } from './planner'
 import { Symbol } from './Plan'
 import { useStore } from './store'
 
@@ -92,17 +93,18 @@ const PICS = import.meta.glob('./assets/tex/theme_*.webp', { query: '?url', eage
 /** First a layout, for the whole home, then a look: furniture and colours, together or mixed. Everything shows at once, and trying another starts again from how the home was. */
 function Themes({ graph, room, sub }: { graph: Graph; room: Room | null; sub: string }) {
   const s = useStore(), L = s.doc!.levels[s.level], [was] = useState(() => before(s.doc!)), [shell, setShell] = useState(() => !chosen(was, room?.id ?? null)), [built, setBuilt] = useState(true), [on, setOn] = useState<string | null>(null), [tone, setTone] = useState<string | null>(null), [page, setPage] = useState<'lay' | 'look'>(room ? 'look' : useFlow.getState().page ?? 'lay'), fresh = useFlow(f => f.fresh)
-  const now = () => { const l = useStore.getState().doc!.levels[useStore.getState().level]; return { ...l } }, [from, setFrom] = useState(now), [lays, setLays] = useState<Layout[] | null>(null), [ready, setReady] = useState(false), [lay, setLay] = useState<Layout | null>(null), put = useRef<unknown>(null)
+  const now = () => { const l = useStore.getState().doc!.levels[useStore.getState().level]; return { ...l } }, [from, setFrom] = useState(() => room ? now() : startOf(now())), [lays, setLays] = useState<Layout[] | null>(null), [ready, setReady] = useState(false), [lay, setLay] = useState<Layout | null>(null), put = useRef<unknown>(null)
   const has = !on && L.items.some(i => !i.lock && i.kind !== 'boxup' && i.kind !== 'made' && (!room || faceAt(graph, i)?.room?.id === room.id))
-  useEffect(() => { if (room) return; let live = true; setLays(null); setReady(false); (async () => { await new Promise(r => setTimeout(r, 60)); try { for await (const l of layouts(from)) { if (!live) return; setLays(q => [...(q ?? []), l]) } } catch (e) { console.error(e) } if (live) setReady(true) })(); return () => { live = false } }, [from])
+  useEffect(() => { if (room) return; let live = true; setLays(null); setReady(false); (async () => { await new Promise(r => setTimeout(r, 60)); try { for await (const l of planLayouts(from)) { if (!live) return; setLays(q => [...(q ?? []), l]) } } catch (e) { console.error(e) } if (live) setReady(true) })(); return () => { live = false } }, [from])
   // Undo takes the choice away, so none is marked any more. Walls somebody changed meanwhile are what the ideas start from next.
   useEffect(() => { if (s.future.length) { setOn(null); setTone(null); setLay(null); put.current = null } }, [s.future.length])
+  const changed = useMemo(() => !room && !!L.first && !samePlan(L.first.own, from), [L.first, from])
   const theme = (id: string | null) => THEMES.find(t => t.id === id) ?? THEMES[0]
   const wear = (o: { id?: string; tone?: string | null; shell?: boolean; built?: boolean; lay?: Layout } = {}) => {
     const id = o.id ?? on ?? THEMES[0].id, c = o.tone === undefined ? tone : o.tone, t = mixed(theme(id), theme(c ?? id)), q = o.lay ?? lay, cur = now(), touched = put.current !== null && cur.walls !== put.current
     if (touched && !room) { setFrom(cur); setLay(null) }
     const use = touched && !o.lay ? null : q, rooms = use ? use.plan.rooms : cur.rooms, ids = room ? [room.id] : rooms.filter(r => r.type !== 'other' || walkIn(r)).map(r => r.id)
-    s.furnish(ids, { t, was, shell: o.shell ?? shell, built: o.built ?? built, room: room?.id ?? null, ...(room ? {} : { lay: { plan: use?.plan ?? null, turned: !!use?.turned } }) }); setOn(id); if (o.tone !== undefined) setTone(o.tone); if (o.lay) setLay(o.lay); if (use) put.current = now().walls
+    s.furnish(ids, { t, was, shell: o.shell ?? shell, built: o.built ?? built, room: room?.id ?? null, ...(room ? {} : { lay: { plan: use?.plan ?? null, turned: !!use?.turned, base: from } }) }); setOn(id); if (o.tone !== undefined) setTone(o.tone); if (o.lay) setLay(o.lay); if (use) put.current = now().walls
     const z = useStore.getState(), no = room ? z.notes[room.id] ?? [] : []; z.say(`${o.lay ? o.lay.name + '.' : t.name + ' it is.'}${no.length ? ` No space for: ${no.join(', ')}.` : o.lay ? ' Try another, or press Next.' : ' Try another, or press Done.'}`, true)
   }
   // Somebody new sees a furnished home at once, without having to choose first.
@@ -116,6 +118,7 @@ function Themes({ graph, room, sub }: { graph: Graph; room: Room | null; sub: st
   const carpentry = <label className="tick" htmlFor="th-built"><input id="th-built" type="checkbox" checked={built} onChange={e => { const add = e.target.checked; setBuilt(add); if (on) { wear({ built: add }); s.say(add ? 'Built-in carpentry added where it fits.' : 'Built-in carpentry taken out.', true) } }} /><span>Add built-in carpentry<small>TV wall, bomb shelter cover and shoe cabinet, where they fit. To remove just one, click it and press Delete.</small></span></label>
   const Back = (to: () => void) => <button className="link back" onClick={to}><I.ChevronLeft size={18} />Back</button>
   if (page === 'lay') return <>{fresh ? <p className="stepno">Step 2 of 3</p> : Back(back)}<h2>Pick a layout</h2><p className="note">Ideas for your own home. Click one to see it, furniture and all.</p>{lost && <div className="tipbox warn" role="status"><I.DoorOpen size={22} /><div><b>No front door found</b><small>We left space where it probably is.</small></div><button onClick={addDoor}>Add it</button></div>}{carpentry}
+    {changed && !lay && <div className="tipbox under"><I.Undo2 size={22} /><div><b>You changed some walls</b><small>These ideas start from your walls as they are now.</small></div><button onClick={() => { put.current = null; setFrom(onWalls(now(), L.first!.own)) }}>Use my original walls</button></div>}
     {has && !lay && <p className="note">This replaces the furniture you have now. Things you built stay.</p>}
     <div className="lays">{lays?.map(l => <button key={l.id} aria-pressed={lay?.id === l.id} onClick={() => wear({ lay: l })}><LayoutPic l={l} height={from.height} /><b>{l.name}{lay?.id === l.id && <I.Check size={16} />}</b><small>{l.note}</small></button>)}{!ready && <div className="wait" role="status"><I.LoaderCircle className="spin" size={22} /><small>Working out ideas</small></div>}</div>
     {lays?.some(l => l.up.length || l.down.length) && <p className="laykey">{lays.some(l => l.up.length) && <span><i className="up" />New wall</span>}{lays.some(l => l.down.length) && <span><i className="down" />Wall taken down</span>}</p>}
@@ -141,7 +144,7 @@ function LayoutPic({ l, height, of }: { l: Layout; height: number; /** Only this
 /** What one room should have. Everything shows at once, and trying another starts again from how the home was. */
 function Wishes({ graph, room }: { graph: Graph; room: Room }) {
   const s = useStore(), now = () => { const { doc, level } = useStore.getState(); return doc!.levels[level] }, [from, setFrom] = useState(now), [list, setList] = useState<Wish[] | null>(null), [ready, setReady] = useState(false), [on, setOn] = useState<string | null>(null), put = useRef<unknown>(null), poly = useMemo(() => graph.faces.find(f => f.room?.id === room.id)?.poly, [from])
-  useEffect(() => { let live = true; setList(null); setReady(false); (async () => { await new Promise(r => setTimeout(r, 60)); try { for await (const w of wishes(from, room.id)) { if (!live) return; setList(q => [...(q ?? []), w]) } } catch (e) { console.error(e) } if (live) setReady(true) })(); return () => { live = false } }, [from])
+  useEffect(() => { let live = true; setList(null); setReady(false); (async () => { await new Promise(r => setTimeout(r, 60)); try { for await (const w of planWishes(from, room.id)) { if (!live) return; setList(q => [...(q ?? []), w]) } } catch (e) { console.error(e) } if (live) setReady(true) })(); return () => { live = false } }, [from])
   useEffect(() => { if (s.future.length) { setOn(null); put.current = null; setFrom(now()) } }, [s.future.length])
   // Something was changed by hand since the last choice, so the next one starts from there.
   useEffect(() => { if (put.current && now() !== put.current) { put.current = null; setOn(null); setFrom(now()) } }, [s.doc])

@@ -1,11 +1,10 @@
-import { readWords } from './words'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Kind } from './blender'
 import type { Route, Tour } from './tour'
 import * as I from 'lucide-react'
 import { FULL, keep, saveNow, deleteDoc, listDocs, newDoc, readDoc, saveDoc, useStore, type Tool, type View } from './store'
 import { Guard } from './Guard'
-import { isOuter, offHome, blockers, clash, fit, join, pair, panes, LEAST, part, shape, widen, crooked, match, thicker, settleAll, split } from './walls'
+import { isOuter, offHome, blockers, clash, fit, join, pair, panes, LEAST, part, shape, widen, crooked, match, thicker, settleAll, split, straighten } from './walls'
 import { BoxShape, Covers } from './BoxUp'
 import { opens } from './opens'
 import { gaps, loose, magnet, nearEnd, normal, reachOf, shotOf, slanted, slide, square1, stretch, type Shot as Before } from './moving'
@@ -88,24 +87,28 @@ function Home() {
   </div>
 }
 /** Reads the uploaded drawing: scale from its printed lengths, then walls, doors and windows. */
-export async function readPlan() {
-  const st = useStore.getState(), U = st.doc?.levels[st.level].underlay; if (!U) return; const id = st.doc!.id, { readLengths } = await import('./dims'), { readInk, traceWalls, darker, penGain } = await import('./trace'), { findToilets, findDB, insideOf } = await import('./fixtures')
-  const im = await loadImage(U.src), first = await readInk(U.src), d = readLengths(first), src = d.faint ? await darker(U.src, penGain(first)) : U.src, ink = d.faint ? await readInk(src) : first, k = d.cmPerPx ? (d.cmPerPx * ink.w) / im.width : U.w / im.width
-  if (!d.cmPerPx && !U.scaled) { useStore.setState({ stage: 'scale', tool: 'scale', panel: 'plan', view: 'plan', sel: null, toast: '' }); return }
-  const r = await traceWalls(src, k, d.faint ? d.dims.map(q => { const up = Math.max(1, Math.min(3, k / .62)), z = (n: number) => n * up; return { ...q, c: z(q.c), a: z(q.a), b: z(q.b), box: q.box.map(z) as typeof q.box } }) : undefined, !!d.faint, !!d.faint); if (useStore.getState().doc?.id !== id) return
-  // Small pictures are read once more at a larger size, where thin lettering and toilets are clearer.
-  const big = await readInk(src, Math.max(1, Math.min(3, 2600 / Math.max(im.width, im.height)))); let wc = findToilets(ink, (im.width * k) / ink.w, r.walls); if (!wc.length && big.w > ink.w) wc = findToilets(big, (im.width * k) / big.w, r.walls)
-  const db = findDB(ink, (im.width * k) / ink.w, r.walls, r.openings)
-  for (const b of db) { const not = insideOf(b, r.walls); r.walls = r.walls.filter(w => !not.includes(w.id)); r.openings = r.openings.filter(o => !not.includes(o.wall)) }
-  if (useStore.getState().doc?.id !== id) return
-  const plain = d.faint ? await readInk(U.src, big.w / im.width) : big, seen = readWords(plain); if (d.faint) for (const w of readWords({ ...plain, d: plain.d.map(v => Math.min(255, v * 1.5)) })) if (!seen.some(o => Math.abs(o.y - w.y) < plain.h * .015 && Math.abs(o.x - w.x) < plain.w * .04)) seen.push(w)
-  const words = seen.map(w => ({ ...w, x: w.x / big.w, y: w.y / big.h })); if (useStore.getState().doc?.id !== id) return
+let busy: { key: string; job: Promise<void> } | null = null
+/** Reads the uploaded plan. Asked twice for the same one, both wait for the same reading. */
+export function readPlan(): Promise<void> {
+  const s = useStore.getState(), key = s.doc?.id + ' ' + s.level + ' ' + s.doc?.levels[s.level].underlay?.src; if (busy?.key === key) return busy.job
+  const job = readNow().finally(() => { if (busy?.job === job) busy = null }); busy = { key, job }; return job
+}
+async function readNow() {
+  const st = useStore.getState(), U = st.doc?.levels[st.level].underlay; if (!U) return; const id = st.doc!.id, [{ NO_SCALE, noLedges }, { readPlanPicture }] = await Promise.all([import('./read'), import('./reader')]), same = () => useStore.getState().doc?.id === id
+  const im = await loadImage(U.src), r = await readPlanPicture(U.src, U.scaled ? U.w : undefined, same); if (!same() || !r) return
+  if (r === NO_SCALE) { useStore.setState({ stage: 'scale', tool: 'scale', panel: 'plan', view: 'plan', sel: null, toast: '' }); return }
+  const { wc, words } = r
   // A basin on a bathroom wall has the same outline as a DB box; the nearest printed word tells them apart.
-  const dbs = db.filter(b => { const px = b.x / (im.width * k), py = b.y / (im.height * k), n = words.slice().sort((p, q) => Math.hypot((p.x - px) * im.width, (p.y - py) * im.height) - Math.hypot((q.x - px) * im.width, (q.y - py) * im.height))[0]; return !n || !/WC|BATH|TOILET/i.test(n.t) })
+  const dbs = r.db.filter(b => { const px = b.x / r.w, py = b.y / r.h, far = (p: { x: number; y: number }) => Math.hypot((p.x - px) * im.width, (p.y - py) * im.height), n = words.slice().sort((p, q) => far(p) - far(q))[0]; return !n || !/WC|BATH|TOILET/i.test(n.t) })
   if (r.walls.length < 3) { useStore.setState({ stage: 'none', tool: 'select', panel: 'plan', toast: '' }); return }
-  st.edit(l => { l.underlay = { ...l.underlay!, x: 0, y: 0, w: im.width * k, h: im.height * k, opacity: .4, visible: false, scaled: true, words }; l.walls = r.walls; l.openings = r.openings; l.items = [...wc, ...dbs]; offHome(l) }, { sync: true }); st.edit(l => { const g = analyse(l); let n = 0; for (const f of g.faces) if (f.room && wc.some(i => faceAt(g, i) === f)) { f.room.type = 'bath'; f.room.name = 'Bath ' + ++n } }, { live: true })
+  st.edit(l => { l.underlay = { ...l.underlay!, x: 0, y: 0, w: r.w, h: r.h, opacity: .4, visible: false, scaled: true, words }; l.walls = r.walls; l.openings = r.openings; l.items = [...wc, ...dbs]; /* Read again, a plan with printed names starts afresh. */ if (words.length) l.rooms = []; delete l.first; offHome(l) }, { sync: true })
+  const tidy = (named: boolean) => { const now = useStore.getState(), T = structuredClone(now.doc!.levels[now.level]); if (noLedges(T, named)) st.edit(l => { l.walls = T.walls; l.openings = T.openings; l.rooms = T.rooms }, { live: true }) }; tidy(false)
+  st.edit(l => { const g = analyse(l); let n = 0; for (const f of g.faces) if (f.room && wc.some(i => faceAt(g, i) === f)) { f.room.type = 'bath'; f.room.name = 'Bath ' + ++n } }, { live: true })
   // The names printed on the plan show from the start, so the two can be compared room by room.
   if (words.length) { const now = useStore.getState(), T = structuredClone(now.doc!.levels[now.level]); if (readNames(T, syncRooms, split)) st.edit(l => { l.walls = T.walls; l.rooms = T.rooms }, { live: true }) }
+  tidy(true)
+  // Walls read a little out of line are lined up here, so nobody is asked to do it.
+  { const now = useStore.getState(), was = now.doc!.levels[now.level], T = structuredClone(was); for (let i = 0; i < 3 && crooked(T); i++) straighten(T); if (analyse(T).faces.length === analyse(was).faces.length) st.edit(l => { l.walls = T.walls; l.openings = T.openings }, { live: true }) }
   useStore.setState({ view: 'plan', tool: 'select', panel: 'plan', stage: 'check', sel: null, toast: '' })
 }
 export function Crop({ src, w, h, close, done }: { src: string; w: number; h: number; close: () => void; done: (r: { x: number; y: number; w: number; h: number }) => void }) {

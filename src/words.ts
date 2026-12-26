@@ -1,5 +1,5 @@
 // Reads the room names printed on a floor plan by comparing word shapes, with no AI and nothing sent anywhere.
-import { comps, readDigit, type Comp, type Ink } from './dims'
+import { comps, readDigit, sheet, type Comp, type Ink } from './dims'
 import type { Pt } from './model'
 
 export type Word = Pt & { /** What it says, in capitals. */ t: string; /** A number printed after it, as in BEDROOM 2. */ n?: string }
@@ -17,11 +17,11 @@ function print(p: Ink, x0: number, y0: number, x1: number, y1: number, n: number
 type Tpl = { t: string; r: number; n: number; g: Float32Array }
 let bank: Tpl[] | undefined
 const templates = () => bank ??= (() => {
-  const out: Tpl[] = [], c = document.createElement('canvas'); c.width = 700; c.height = 80; const x = c.getContext('2d', { willReadFrequently: true })!
-  for (const f of ['bold 40px Arial', '40px Arial', '40px "Arial Narrow"', '300 40px "Helvetica Neue"', '40px "Times New Roman"', '40px "Courier New"', '40px Verdana']) for (const t of WORDS) for (const s of /[a-z]/i.test(t) && t.length > 3 ? [t, t[0] + t.slice(1).toLowerCase()] : [t]) {
+  const out: Tpl[] = [], x = sheet(700, 80)
+  for (const f of ['bold 40px Arial', '40px Arial', '300 40px "Helvetica Neue"', '40px "Times New Roman"', '40px "Courier New"', '40px Verdana']) for (const t of WORDS) for (const s of /[a-z]/i.test(t) && t.length > 3 ? [t, t[0] + t.slice(1).toLowerCase()] : [t]) {
     x.fillStyle = '#fff'; x.fillRect(0, 0, 700, 80); x.fillStyle = '#000'; x.font = f; x.fillText(s, 10, 55); const d = x.getImageData(0, 0, 700, 80).data, p: Ink = { w: 700, h: 80, d: new Uint8Array(56000) }; let x0 = 700, y0 = 80, x1 = 0, y1 = 0
     for (let i = 0; i < 56000; i++) { p.d[i] = 255 - d[i * 4]; if (p.d[i] > 110) { const a = i % 700, b = (i / 700) | 0; x0 = Math.min(x0, a); x1 = Math.max(x1, a); y0 = Math.min(y0, b); y1 = Math.max(y1, b) } }
-    const n = t.length * PER; out.push({ t, r: (x1 - x0 + 1) / (y1 - y0 + 1), n, g: print(p, x0, y0, x1, y1, n) })
+    const n = t.length * PER, r = (x1 - x0 + 1) / (y1 - y0 + 1), g = print(p, x0, y0, x1, y1, n); out.push({ t, r, n, g }); if (f === '40px Arial') out.push({ t, r: r * .82, n, g }) // the narrow cut, which phones do not have
   }
   return out
 })()
