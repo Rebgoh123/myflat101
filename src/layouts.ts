@@ -132,7 +132,7 @@ export const chances = (L: Level) => { const g = analyse(L); return g.faces.filt
 export async function* layouts(start: Level): AsyncGenerator<Layout> {
   const L = copy(start), g = analyse(L), plan = ({ walls, openings, rooms }: Level): Plan => ({ walls, openings, rooms }), base = fill(L)
   yield { id: 'plain', name: 'As it is', note: 'All your walls stay', up: [], down: [], turned: false, plan: plan(L), items: base.items }; await pause()
-  const t = fill(L, true), was = where(L, base.items); if ([...where(L, t.items)].some(k => !was.has(k))) yield { id: 'turned', name: 'Turned around', note: 'Same walls, sofa and beds in other places', up: [], down: [], turned: true, plan: plan(L), items: t.items }; await pause()
+  const t = fill(L, true), was = where(L, base.items); if ([...where(L, t.items)].some(k => !was.has(k))) yield { id: 'turned', name: 'Turned around', note: [...where(L, t.items)].some(k => !was.has(k) && !/bed[-\d.]*$/.test(k)) ? 'Same walls, sofa and beds in other places' : 'Same walls, beds in other places', up: [], down: [], turned: true, plan: plan(L), items: t.items }; await pause()
   const s = await study(L, g); if (s) yield { id: 'study', name: 'With a study', note: 'A new wall and glass doors make a room to work in', up: s.up, down: [], turned: false, plan: plan(s.T), items: s.r.items }; await pause()
   const d = await dresser(L, g); if (d) yield { id: 'dresser', name: 'Walk-in wardrobe', note: `A new wall in ${d.room}`, up: d.up, down: [], turned: false, plan: plan(d.T), items: d.r.items }; await pause()
   const k = kitchen(L, g); if (k) yield { id: 'kitchen', name: 'Open kitchen', note: 'Kitchen wall taken down', up: [], down: k.down, turned: false, plan: plan(k.T), items: k.r.items }; await pause()

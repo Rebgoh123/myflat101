@@ -5,13 +5,14 @@ import type { Route, Tour } from './tour'
 import * as I from 'lucide-react'
 import { FULL, keep, saveNow, deleteDoc, listDocs, newDoc, readDoc, saveDoc, useStore, type Tool, type View } from './store'
 import { Guard } from './Guard'
-import { isOuter, offHome, blockers, clash, fit, join, pair, panes, LEAST, part, shape, widen, crooked, match, thicker, settleAll } from './walls'
+import { isOuter, offHome, blockers, clash, fit, join, pair, panes, LEAST, part, shape, widen, crooked, match, thicker, settleAll, split } from './walls'
 import { BoxShape, Covers } from './BoxUp'
 import { opens } from './opens'
 import { gaps, loose, magnet, nearEnd, normal, reachOf, shotOf, slanted, slide, square1, stretch, type Shot as Before } from './moving'
 import { AllDoors, Doors, dropPicked, OwnDoors, ReadyDoors, touched } from './Doors'
 import { bends, curveMax, doorsBehind, moveCurve, panelAt, stick, wallOf } from './carpentry'
-import { project, overlap, wardrobe, analyse, bounds, clamp, dist, emptyLevel, faceAt, isWet, metres, OPENING, roomSize, roomFloor, ROOM_TYPES, snapToWalls, uid, type Doc, type FloorKind, type Front, type Level, type OpeningKind, type Palette, type RoomType } from './model'
+import { project, overlap, wardrobe, analyse, bounds, clamp, dist, emptyLevel, faceAt, isWet, metres, OPENING, roomSize, roomFloor, ROOM_TYPES, snapToWalls, syncRooms, uid, type Doc, type FloorKind, type Front, type Level, type OpeningKind, type Palette, type RoomType } from './model'
+import { readNames } from './rooms'
 import { STYLES, SWATCHES } from './styles'
 import { DrawPic, UploadPic } from './HomePics'
 import { CLOTHS, clothOf, COVERED, PARTS3D, type Swatch } from './fabrics'
@@ -102,7 +103,10 @@ export async function readPlan() {
   // A basin on a bathroom wall has the same outline as a DB box; the nearest printed word tells them apart.
   const dbs = db.filter(b => { const px = b.x / (im.width * k), py = b.y / (im.height * k), n = words.slice().sort((p, q) => Math.hypot((p.x - px) * im.width, (p.y - py) * im.height) - Math.hypot((q.x - px) * im.width, (q.y - py) * im.height))[0]; return !n || !/WC|BATH|TOILET/i.test(n.t) })
   if (r.walls.length < 3) { useStore.setState({ stage: 'none', tool: 'select', panel: 'plan', toast: '' }); return }
-  st.edit(l => { l.underlay = { ...l.underlay!, x: 0, y: 0, w: im.width * k, h: im.height * k, opacity: .4, visible: false, scaled: true, words }; l.walls = r.walls; l.openings = r.openings; l.items = [...wc, ...dbs]; offHome(l) }, { sync: true }); st.edit(l => { const g = analyse(l); let n = 0; for (const f of g.faces) if (f.room && wc.some(i => faceAt(g, i) === f)) { f.room.type = 'bath'; f.room.name = 'Bath ' + ++n } }, { live: true }); useStore.setState({ view: 'plan', tool: 'select', panel: 'plan', stage: 'check', sel: null, toast: '' })
+  st.edit(l => { l.underlay = { ...l.underlay!, x: 0, y: 0, w: im.width * k, h: im.height * k, opacity: .4, visible: false, scaled: true, words }; l.walls = r.walls; l.openings = r.openings; l.items = [...wc, ...dbs]; offHome(l) }, { sync: true }); st.edit(l => { const g = analyse(l); let n = 0; for (const f of g.faces) if (f.room && wc.some(i => faceAt(g, i) === f)) { f.room.type = 'bath'; f.room.name = 'Bath ' + ++n } }, { live: true })
+  // The names printed on the plan show from the start, so the two can be compared room by room.
+  if (words.length) { const now = useStore.getState(), T = structuredClone(now.doc!.levels[now.level]); if (readNames(T, syncRooms, split)) st.edit(l => { l.walls = T.walls; l.rooms = T.rooms }, { live: true }) }
+  useStore.setState({ view: 'plan', tool: 'select', panel: 'plan', stage: 'check', sel: null, toast: '' })
 }
 export function Crop({ src, w, h, close, done }: { src: string; w: number; h: number; close: () => void; done: (r: { x: number; y: number; w: number; h: number }) => void }) {
   const [r, setR] = useState({ x: 0, y: 0, w, h }), ref = useRef<HTMLDivElement>(null), st = useRef<{ x: number; y: number } | null>(null)
