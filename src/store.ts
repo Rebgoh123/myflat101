@@ -43,10 +43,10 @@ function tidied(l: Level) {
 export const useStore = create<S>((set, get) => ({
   doc: null, level: 0, past: [], future: [], sel: null, tool: 'select', view: 'split', panel: 'plan', stage: null, hour: 15, sunDir: 215, cutaway: true, saved: true, toast: '', oops: false, preview: null, focus: null, bare: false, dims: false, notes: {},
   set: p => set(p),
-  open: d => { const doc = ensure(square(d)); if (!seen.has(d.id)) seen.set(d.id, d.updated); set({ doc, level: 0, past: [], future: [], sel: null, preview: null, focus: null, tool: 'select', saved: true, notes: {}, stage: null, view: doc.levels[0].walls.length ? '3d' : 'plan', panel: doc.levels[0].walls.length ? 'do' : 'plan' }) },
+  open: d => { const doc = ensure(square(d)); seen.set(d.id, d.updated); set({ doc, level: 0, past: [], future: [], sel: null, preview: null, focus: null, tool: 'select', saved: true, notes: {}, stage: null, view: doc.levels[0].walls.length ? '3d' : 'plan', panel: doc.levels[0].walls.length ? 'do' : 'plan' }) },
   close: () => set({ doc: null, sel: null }),
-  begin: () => { const { doc, past } = get(); if (doc) set({ toast: '', past: [...past.slice(-79), doc], future: [] }) },
-  edit: (f, o = {}) => { const { doc, level } = get(); if (!doc) return; if (!o.live) get().begin(); let next = produce(doc, d => { const was = doc.levels[level].items; f(d.levels[level], d); if (d.levels[level].items.length === was.length) carry(was, d.levels[level].items); if (!o.live && d.levels[level].walls !== doc.levels[level].walls) { tidied(d.levels[level]) } if (o.sync) syncRooms(d.levels[level]); d.updated = Date.now() }); const l = next.levels[level]; if (l?.faces?.length && (l.walls !== doc.levels[level].walls || l.rooms !== doc.levels[level].rooms)) next = produce(next, d => followFaces(d.levels[level])); set({ doc: next, saved: false }) },
+  begin: () => { const { doc, past } = get(); if (joined) { set({ toast: '' }); return } if (doc) set({ toast: '', past: [...past.slice(-79), doc], future: [] }) },
+  edit: (f, o = {}) => { const { doc, level } = get(); if (!doc) return; if (!o.live) get().begin(); let next = produce(doc, d => { const was = doc.levels[level].items; f(d.levels[level], d); d.updated = Date.now(); /* This floor itself was removed. */ if (d.levels[level]?.id !== doc.levels[level].id) return; if (d.levels[level].items.length === was.length) carry(was, d.levels[level].items); if (!o.live && d.levels[level].walls !== doc.levels[level].walls) { tidied(d.levels[level]) } if (o.sync) syncRooms(d.levels[level]) }); const l = next.levels[level]; if (l?.id === doc.levels[level].id && l.faces?.length && (l.walls !== doc.levels[level].walls || l.rooms !== doc.levels[level].rooms)) next = produce(next, d => followFaces(d.levels[level])); set({ doc: next, saved: false, level: Math.min(level, next.levels.length - 1) }) },
   undo: () => { const { past, doc, future, level } = get(); if (past.length && doc) { const p = past[past.length - 1]; set({ toast: '', doc: p, past: past.slice(0, -1), future: [doc, ...future], sel: still(p, Math.min(level, p.levels.length - 1), get().sel), saved: false, level: Math.min(level, p.levels.length - 1) }) } },
   redo: () => { const { past, doc, future, level } = get(); if (future.length && doc) set({ toast: '', doc: future[0], past: [...past, doc], future: future.slice(1), sel: still(future[0], Math.min(level, future[0].levels.length - 1), get().sel), saved: false, level: Math.min(level, future[0].levels.length - 1) }) },
   say: (t, undo = false) => { set({ toast: t, oops: undo }); clearTimeout(hush); hush = window.setTimeout(() => set({ toast: '' }), undo ? 8000 : 5200) },
@@ -144,10 +144,22 @@ export const useStore = create<S>((set, get) => ({
 const OUTSIDE = 'That is an outside wall of the building, so it stays. Walls between your rooms can be changed.'
 export const newDoc = (name: string): Doc => ({ v: 1, id: uid(), name, updated: Date.now(), style: STYLES[0], myStyles: [], levels: [emptyLevel('Level 1')] })
 
+let joined = false
+/** Makes a change that belongs to the one before it, such as the next colour while dragging in a colour picker, so Undo takes them back together. `h` remembers the run and is emptied when it ends. */
+export function oneStep(h: { past: Doc[] | null }, f: () => void) { joined = !!h.past && useStore.getState().past === h.past; try { f() } finally { joined = false } h.past = useStore.getState().past }
+
 // ---------- storage: everything stays in this browser
 const db = () => new Promise<IDBDatabase>((ok, no) => { const r = indexedDB.open('myflat101', 1); r.onupgradeneeded = () => r.result.createObjectStore('docs', { keyPath: 'id' }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) })
 const run = async <T>(m: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>) => { const d = await db(); try { return await new Promise<T>((ok, no) => { const t = d.transaction('docs', m), r = f(t.objectStore('docs')); t.oncomplete = () => ok(r.result); t.onabort = t.onerror = () => no(t.error ?? r.error) }) } finally { d.close() } }
-export const listDocs = () => run<Doc[]>('readonly', s => s.getAll()).then(l => l.flatMap(d => { try { return [ensure(mend(d))] } catch (e) { console.error(e); return [] } }).sort((a, b) => b.updated - a.updated))
+/** A stored home that cannot be opened. It is still shown, so its file can be saved. */
+export type Broken = { id: string; name: string; raw: string }
+/** Every stored home, as it is after any saving that is still going on. */
+export const readAll = async () => {
+  await line; const docs: Doc[] = [], bad: Broken[] = []
+  for (const d of await run<Doc[]>('readonly', s => s.getAll())) { const raw = d as unknown as { id: string; name?: unknown }; try { docs.push(ensure(mend(structuredClone(d)))) } catch (e) { console.error(e); bad.push({ id: raw.id, name: typeof raw.name === 'string' && raw.name ? raw.name : 'Home without a name', raw: JSON.stringify(d) }) } }
+  return { docs: docs.sort((a, b) => b.updated - a.updated), bad }
+}
+export const listDocs = () => readAll().then(r => r.docs)
 /** When this tab last read or wrote each home, to notice another tab changing it. */
 const seen = new Map<string, number>(); let line: Promise<unknown> = Promise.resolve()
 const queue = <T>(f: () => Promise<T>) => { const p = line.then(f, f); line = p.catch(() => {}); return p }

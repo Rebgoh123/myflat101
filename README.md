@@ -34,7 +34,7 @@ Everything else works without this. You need a Mac with an Apple chip (M1 or new
 
 1. **Install.** Open the website in Chrome or Edge, press **Extra: make realistic 360° tours with Blender** and download the setup file. Open Terminal and run `bash ~/Downloads/myflat101-3d-setup.sh`. It downloads Blender from blender.org into a folder called "Myflat101 3D".
 2. **Switch it on.** It starts by itself after installing. Next time, double-click **Start Myflat101 3D** in that folder and keep its window open.
-3. **Connect.** Press **Connect** in the same guide, then **Allow** when the browser asks. The copy you download connects by itself.
+3. **Connect.** Press **Connect** in the same guide, then **Allow** when the browser asks. In the copy you download, your Mac asks instead, only the first time.
 4. **Make a tour.** Open your home, then choose **Take a photo**, **360° tour** and **Make tour**. **Save to share** makes one file that opens on any computer.
 
 The pictures are made on your own computer. If you host your own copy of the website, download the setup file from your copy, so the photo tool accepts it.

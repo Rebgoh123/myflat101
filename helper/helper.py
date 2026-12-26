@@ -2,18 +2,39 @@
 
 It listens on 127.0.0.1, so nothing outside this computer can reach it, and it sends nothing out.
 """
-import json, os, re, secrets, shutil, signal, struct, subprocess, sys, tempfile, threading, time
+import hmac, json, os, re, secrets, shutil, signal, struct, subprocess, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PORT = int(os.environ.get('MYFLAT101_PORT', 47821))
-# The app is opened as a file (origin "null") or from a local development server. Websites are refused.
+# The website and a local development server are known by name. A page opened as a file has the origin "null", which other pages can
+# also have, so it needs the key that this Mac's owner gives it once, by pressing Allow.
 ORIGINS = {'null', 'http://localhost:5188', 'http://127.0.0.1:5188', '@@SITE@@'}
 # step, words for the person, usual seconds on an M5 Pro
 RENDER_STEPS = [('open', 'Setting up your room', 14), ('meter', 'Measuring the light', 8), ('render', 'Taking the picture', 100)]
 BLENDER = next((b for b in [Path(os.environ.get('MYFLAT101_BLENDER', HERE / 'Blender.app')), Path('/Applications/Blender.app')] if (b / 'Contents/MacOS/Blender').exists()), None)
 MAX_SCENE = 500_000_000
+
+
+def key():
+    f = HERE / 'key.txt'
+    try: k = f.read_text().strip()
+    except OSError: k = ''
+    if len(k) < 30:
+        k = secrets.token_urlsafe(32); fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'w') as o: o.write(k)
+    return k
+def permit():
+    """Asks the person at this Mac."""
+    q = 'display dialog "A Myflat101 file on this Mac wants to use the photo tool." & return & return & "Press Allow only if you just pressed Connect in Myflat101." with title "Myflat101 3D" buttons {"Do not allow", "Allow"} default button "Do not allow" giving up after 60'
+    try: return 'button returned:Allow' in subprocess.run(['/usr/bin/osascript', '-e', q], capture_output=True, text=True, timeout=70).stdout
+    except (OSError, subprocess.TimeoutExpired): return False
+def whole(glb):
+    """A scene may only use pictures it brings along, never files of this Mac."""
+    if glb[:4] != b'glTF': raise ValueError
+    n = struct.unpack('<I', glb[12:16])[0]; j = json.loads(glb[20:20 + n])
+    if any('uri' in x for k in ('images', 'buffers') for x in j.get(k, [])): raise ValueError
 
 
 # ---------- the helper itself
@@ -54,7 +75,7 @@ class Picture:
         return {'state': self.state, 'error': self.error, 'step': self.step, 'steps': 3, 'label': RENDER_STEPS[self.step][1], 'progress': 1 if self.state == 'done' else round(done, 3), 'left': left, 'elapsed': round(time.time() - self.t0)}
 
 
-jobs, lock = {}, threading.Lock()
+jobs, lock, asking, refused = {}, threading.Lock(), threading.Lock(), []
 
 
 class Web(BaseHTTPRequestHandler):
@@ -71,11 +92,14 @@ class Web(BaseHTTPRequestHandler):
     def do_OPTIONS(self):
         if not self.fine(): return self.reply(403, {'error': 'origin'})
         self.send_response(204)
-        for k, v in {'Access-Control-Allow-Origin': self.o, 'Access-Control-Allow-Methods': 'GET, POST, DELETE', 'Access-Control-Allow-Headers': 'content-type, x-myflat101', 'Access-Control-Allow-Private-Network': 'true', 'Access-Control-Max-Age': '600', 'Vary': 'Origin'}.items(): self.send_header(k, v)
+        for k, v in {'Access-Control-Allow-Origin': self.o, 'Access-Control-Allow-Methods': 'GET, POST, DELETE', 'Access-Control-Allow-Headers': 'content-type, x-myflat101, x-myflat101-key', 'Access-Control-Allow-Private-Network': 'true', 'Access-Control-Max-Age': '600', 'Vary': 'Origin'}.items(): self.send_header(k, v)
         self.end_headers()
     def gate(self):
         # The extra header makes browsers ask permission first, so a stray page cannot start work here.
-        if self.fine() and self.headers.get('X-Myflat101') == '1': return True
+        if self.fine() and self.headers.get('X-Myflat101') == '1':
+            if self.o != 'null' or hmac.compare_digest(self.headers.get('X-Myflat101-Key', '').encode(), key().encode()): return True
+            if self.path == '/pair' and self.command == 'POST': return True
+            self.reply(401, {'error': 'pair'}); return False
         self.reply(403, {'error': 'origin'}); return False
     def job(self): m = re.fullmatch(r'/job/([\w-]{10,60})(/picture)?', self.path); return (jobs.get(m[1]), m[2]) if m else (None, None)
     def do_GET(self):
@@ -91,7 +115,15 @@ class Web(BaseHTTPRequestHandler):
         if not self.gate(): return
         n = int(self.headers.get('Content-Length') or 0)
         if self.path == '/render': return self.render(n)
+        if self.path == '/pair': return self.pair()
         self.reply(400, {'error': 'request'})
+    def pair(self):
+        # One question at a time, and after three times no it stops asking until it is started again.
+        if len(refused) > 2 or not asking.acquire(blocking=False): return self.reply(409, {'error': 'busy'})
+        try:
+            if permit(): refused.clear(); return self.reply(200, {'key': key()})
+            refused.append(1); self.reply(403, {'error': 'refused'})
+        finally: asking.release()
     def take(self, j):
         with lock:
             if any(k.state == 'working' for k in jobs.values()): shutil.rmtree(j.dir, ignore_errors=True); return self.reply(409, {'error': 'busy'})
@@ -108,7 +140,7 @@ class Web(BaseHTTPRequestHandler):
             if m > 4_000_000: raise ValueError
             q = json.loads(self.rfile.read(m)); width, samples = int(q['width']), int(q['samples']); sizes = {k: int(v) for k, v in q['files'].items()}
             if q['info']['kind'] not in ('photo', 'cut', '360') or not 320 <= width <= 8192 or not 8 <= samples <= 1024 or set(sizes) - {'flat.glb', 'sky.hdr', 'plan.jpg'} or min(sizes.values()) < 1 or sum(sizes.values()) + m + 4 != n: raise ValueError
-            parts = {k: self.rfile.read(v) for k, v in sizes.items()}; parts['flat.json'] = json.dumps(q['info']).encode()
+            parts = {k: self.rfile.read(v) for k, v in sizes.items()}; whole(parts['flat.glb']); parts['flat.json'] = json.dumps(q['info']).encode()
         except Exception: return self.reply(400, {'error': 'request'})
         self.take(Picture(parts, width, samples))
     def do_DELETE(self):
