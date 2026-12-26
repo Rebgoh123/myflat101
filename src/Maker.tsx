@@ -17,15 +17,20 @@ function Picture({ p }: { p: Piece }) {
   useEffect(() => { let off = false; (async () => { const [{ thumbnail, loadSky }, { loadModel }, { texturesReady }] = await Promise.all([import('./engine'), import('./furniture'), import('./materials')]); await loadModel(kindOf(p)); const sky = engineRef.current?.env ?? await loadSky(), it = { id: 't', x: 0, y: 0, rot: 0, elev: 0, kind: kindOf(p), w: p.w, d: p.d, h: p.h }; thumbnail(it, pal, sky, 660, 380, .74); await texturesReady(); if (!off) setSrc(thumbnail(it, pal, sky, 660, 380, .74)) })().catch(console.error); return () => { off = true } }, [p.id, p.finish, p.finish2, p.turn, p.w, p.d, p.h, p.color, pal])
   return <div className="mk-pic">{src ? <img src={src} alt={p.name + ' in 3D'} /> : <I.LoaderCircle className="spin" size={26} />}</div>
 }
-const CONTACT = 'https://github.com/Rebgoh123/myflat101/issues/new?title=Please%20make%20me%20a%20360%20tour'
+/** Everything a person needs before they begin, so nobody finds out halfway. */
+const Needs = () => <div className="needs"><h3>What you need</h3><ul>
+  <li><I.Box size={18} /><div><b>Blender, a free program</b><small>The set-up below installs it for you. The download is about 0.4 GB.</small></div></li>
+  <li className={mac ? '' : 'no'}><I.Laptop size={18} /><div><b>A Mac with an Apple chip</b><small>{mac ? 'M1 or newer. To check, open the Apple menu and choose About This Mac.' : 'M1 or newer. This computer is not a Mac, so it cannot make these.'}</small></div></li>
+  <li><I.HardDrive size={18} /><div><b>3 GB of free space</b><small>Only for the set-up. Your home is not sent anywhere.</small></div></li>
+  {HOSTED && <li className={chromium ? '' : 'no'}><I.Globe size={18} /><div><b>Chrome or Edge</b><small>{chromium ? 'You are using one now.' : 'This browser may not let a website connect to a program on your computer.'}</small></div></li>}
+  <li><I.Clock size={18} /><div><b>Some time</b><small>Each picture can take several minutes.</small></div></li></ul></div>
 /** Step by step: install Blender, switch the photo tool on, connect it, make a tour. */
-export function Setup() {
+export function Setup({ here }: { here?: boolean }) {
   const [copied, setCopied] = useState(false), [asking, setAsking] = useState(false), [failed, setFailed] = useState(false), known = installed(), save = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(setupFile()); a.download = 'myflat101-3d-setup.sh'; a.click() }
   useEffect(() => { const t = setInterval(() => { check() }, 3000); return () => clearInterval(t) }, [])
   const connect = async () => { setFailed(false); setAsking(true); const ok = await check(true); setAsking(false); setFailed(!ok) }
-  const intro = <><figure className="mk-demo"><Look360 url={assetUrl(living)} /><figcaption><I.Move3d size={16} />Drag to look around. This is what Blender makes from a home designed here.</figcaption></figure>
-    <div className="tipbox"><I.MessageCircle size={22} /><div><b>Want one made for you?</b><small>Contact me on GitHub and I can make it. It needs a free GitHub account, and anyone can read messages there, so leave out your address and floor plan.</small></div><a className="btn" href={CONTACT} target="_blank" rel="noreferrer">Contact me</a></div>
-    <div className="mk-off" role="status"><I.Rotate3d size={22} /><div><b>Or make it yourself. Optional: everything else works without this</b><small>Realistic 360° tours, 4K pictures and cutaways are made by Blender, a free program, on your own computer. Your home is not sent anywhere.</small></div></div></>
+  const intro = <><div className={here ? 'need2' : 'need1'}><figure className="mk-demo"><Look360 url={assetUrl(living)} /><figcaption><I.Move3d size={16} />Drag to look around. This is what Blender makes from a home designed here.</figcaption></figure><Needs /></div>
+    {!here && <div className="mk-off" role="status"><I.Rotate3d size={22} /><div><b>Optional: everything else works without this</b><small>Realistic 360° tours, 4K pictures and cutaways are made by Blender, a free program, on your own computer. Your home is not sent anywhere.</small></div></div>}</>
   if (!mac) return <>{intro}<p className="note"><b>You need a Mac with an Apple chip (M1 or newer).</b> Open Myflat101 on a Mac like that to set it up. On this computer you can still take normal photos and walk inside.</p></>
   if (HOSTED && !chromium) return <>{intro}<p className="note"><b>Please open this page in Chrome or Edge.</b> This browser may not let a website connect to a program on your computer.</p></>
   return <>{intro}
@@ -39,7 +44,7 @@ export function Setup() {
       <li><div><b>Double-click the file that begins with Start</b><small>A window opens. Keep it open while you make pictures.</small></div></li></ol></details>
     <details open><summary>3. Connect it to Myflat101</summary>{HOSTED ? <><ol className="mk-steps"><li><div><b>Press Connect</b><small>Your browser asks whether this site may reach apps on this device. Press Allow.</small></div><button className="primary" disabled={asking} onClick={connect}>{asking ? <I.LoaderCircle className="spin" size={16} /> : <I.Link size={16} />}{asking ? 'Looking' : 'Connect'}</button></li></ol>
       {failed && <p className="alert" role="alert">No answer yet. Check that the tool’s window is open. If you pressed Block, click the icon left of the web address and allow it. If you installed it some time ago, do step 1 again to update it.</p>}</> : <p className="note" role="status"><I.LoaderCircle className="spin" size={14} /> Looking for it. This screen changes by itself when it is found.</p>}</details>
-    <details open><summary>4. Make your tour</summary><p className="note">Open your home, then choose <b>Take a photo</b>, <b>360° tour</b> and <b>Make tour</b>. Each stop can take several minutes. <b>Save to share</b> gives you one file that opens on any computer, without Blender.</p></details></>
+    {!here && <details open><summary>4. Make your tour</summary><p className="note">Open your home, then choose <b>Take a photo</b>, <b>360° tour</b> and <b>Make tour</b>. Each stop can take several minutes. <b>Save to share</b> gives you one file that opens on any computer, without Blender.</p></details>}</>
 }
 function Made() {
   const { made, set, error } = useMaker(), p = made!, [sure, setSure] = useState(false), doc = useStore(s => s.doc), used = !!doc?.levels.some(l => l.items.some(i => i.kind === kindOf(p)))
