@@ -11,7 +11,7 @@ PORT = int(os.environ.get('MYFLAT101_PORT', 47821))
 # The website and a local development server are known by name. A page opened as a file has the origin "null", which other pages can
 # also have, so it needs the key that this Mac's owner gives it once, by pressing Allow.
 ORIGINS = {'null', 'http://localhost:5188', 'http://127.0.0.1:5188', '@@SITE@@'}
-# step, words for the person, usual seconds on an M5 Pro
+# step, words for the person, usual seconds on a recent Mac
 RENDER_STEPS = [('open', 'Setting up your room', 14), ('meter', 'Measuring the light', 8), ('render', 'Taking the picture', 100)]
 BLENDER = next((b for b in [Path(os.environ.get('MYFLAT101_BLENDER', HERE / 'Blender.app')), Path('/Applications/Blender.app')] if (b / 'Contents/MacOS/Blender').exists()), None)
 MAX_SCENE = 500_000_000
@@ -49,6 +49,7 @@ class Picture:
         try:
             if self.stop: raise InterruptedError
             log = open(d / 'log.txt', 'ab'); self.proc = subprocess.Popen([str(BLENDER / 'Contents/MacOS/Blender'), '-b', '--factory-startup', '--offline-mode', '--python-exit-code', '1', '-P', str(HERE / 'render.py'), '--', str(d), str(d / 'picture.jpg'), str(self.width), str(self.samples)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', start_new_session=True)
+            if self.stop: self.cancel()  # Stop was pressed just before Blender was there.
             for line in self.proc.stdout:
                 if line.startswith('FINAL'): self.step = 2; self.ts = time.time(); self.part = 0
                 elif line.startswith('STAT'):

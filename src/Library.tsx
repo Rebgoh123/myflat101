@@ -1,3 +1,4 @@
+import { few } from './files'
 import { useEffect, useRef, useState } from 'react'
 import * as I from 'lucide-react'
 import { Modal, engineRef } from './App'
@@ -10,7 +11,7 @@ import { MINE } from './pieces'
 import { added } from './flow'
 import { useStore } from './store'
 
-const pics = new Map<string, string>()
+const pics = few<string>(400)
 /** Ready-made furniture to pick from, with a proper picture of each. */
 export function Library() {
   const { open, saved, shop, sets } = useLibrary(), of = useStore(s => s.doc?.looks), [adding, setAdding] = useState(false), [start, setStart] = useState('All'), close = () => { setAdding(false); setStart('All'); useLibrary.setState({ open: false }) }

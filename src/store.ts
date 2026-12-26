@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { ensure, unpackDoc } from './pieces'
+import { dropTour } from './tours'
 import { current, produce, setAutoFreeze } from 'immer'
 import { analyse, clamp, corners, dist, emptyLevel, extent, faceAt, inside, OPENING, overlap, project, roomFloor, syncRooms, uid, type Doc, type Item, type Level, type OpeningKind, type Pt, type Rect , roomPalette } from './model'
 import { isOuter, fit, hack, join, joinAll, merge, settleAll, shape, split, straighten, untangle, widen } from './walls'
@@ -155,7 +156,7 @@ const run = async <T>(m: IDBTransactionMode, f: (s: IDBObjectStore) => IDBReques
 export type Broken = { id: string; name: string; raw: string }
 /** Every stored home, as it is after any saving that is still going on. */
 export const readAll = async () => {
-  await line; const docs: Doc[] = [], bad: Broken[] = []
+  await line; await caughtUp().catch(console.error); const docs: Doc[] = [], bad: Broken[] = []
   for (const d of await run<Doc[]>('readonly', s => s.getAll())) { const raw = d as unknown as { id: string; name?: unknown }; try { docs.push(ensure(mend(structuredClone(d)))) } catch (e) { console.error(e); bad.push({ id: raw.id, name: typeof raw.name === 'string' && raw.name ? raw.name : 'Home without a name', raw: JSON.stringify(d) }) } }
   return { docs: docs.sort((a, b) => b.updated - a.updated), bad }
 }
@@ -163,7 +164,7 @@ export const listDocs = () => readAll().then(r => r.docs)
 /** When this tab last read or wrote each home, to notice another tab changing it. */
 const seen = new Map<string, number>(); let line: Promise<unknown> = Promise.resolve()
 const queue = <T>(f: () => Promise<T>) => { const p = line.then(f, f); line = p.catch(() => {}); return p }
-const write = async (d: Doc) => { await run('readwrite', s => s.put(JSON.parse(JSON.stringify(d)))); seen.set(d.id, d.updated) }
+const write = async (d: Doc) => { await run('readwrite', s => s.put(d)).catch(e => { if ((e as Error).name !== 'DataCloneError') throw e; return run('readwrite', s => s.put(JSON.parse(JSON.stringify(d)))) }); seen.set(d.id, d.updated) }
 export const saveDoc = (d: Doc) => queue(() => write(d))
 /** Saves the open home. If another tab changed the same one, this version becomes a copy, so neither is lost. */
 const keep = (d: Doc) => queue(async () => {
@@ -173,16 +174,31 @@ const keep = (d: Doc) => queue(async () => {
 })
 const FULL = 'This browser could not save. Use Share, then Project file, to keep your work.'
 export { FULL, keep }
-export const deleteDoc = (id: string) => run('readwrite', s => s.delete(id))
+export const deleteDoc = async (id: string) => { await queue(() => run('readwrite', s => s.delete(id))); if (late()?.doc.id === id) unlate(); await dropTour(id).catch(console.error) }
 let timer = 0
 useStore.subscribe((s, p) => { if (s.doc && s.doc !== p.doc && !s.saved) { clearTimeout(timer); timer = window.setTimeout(() => { const d = useStore.getState().doc; if (d) keep(d).then(() => { if (useStore.getState().doc === d) useStore.setState({ saved: true }) }).catch(() => s.say(FULL)) }, 500) } })
 /** Save now, for the Save button and ⌘S. Changes are also kept by themselves half a second after they are made. */
 export async function saveNow() { const { doc, say } = useStore.getState(); if (!doc) return; clearTimeout(timer); try { await keep(doc); if (useStore.getState().doc === doc) useStore.setState({ saved: true }); say('Saved in this browser. To keep a copy, use Share.') } catch { say(FULL) } }
-addEventListener('pagehide', () => { const { doc, saved } = useStore.getState(); if (doc && !saved) keep(doc).catch(() => {}) })
+// A page that is closing may not get to finish saving. So the newest changes, without the pictures, are also put where that is instant, and picked up next time.
+const LATE = 'myflat101-late', bare = (d: Doc): Doc => ({ ...d, levels: d.levels.map(l => l.underlay ? { ...l, underlay: { ...l.underlay, src: '' } } : l), patterns: d.patterns?.map(p => ({ ...p, src: '' })) })
+type Late = { doc: Doc; /** The stored version it was made from. */ from?: number }
+function late(): Late | null { try { return JSON.parse(localStorage.getItem(LATE) ?? 'null') } catch { return null } }
+function unlate() { try { localStorage.removeItem(LATE) } catch { /* private window */ } }
+async function caughtUp() {
+  const q = late(); if (!q) return; const was = await run<Doc | undefined>('readonly', s => s.get(q.doc.id)); unlate()
+  // Only when nothing else was saved since, and every picture is still there to put back.
+  if (!was || was.updated !== q.from || q.doc.updated <= was.updated) return; let whole = true
+  for (const l of q.doc.levels) if (l.underlay) { const p = was.levels.find(o => o.id === l.id)?.underlay?.src; if (p) l.underlay.src = p; else whole = false }
+  for (const p of q.doc.patterns ?? []) { const o = was.patterns?.find(o => o.id === p.id)?.src; if (o) p.src = o; else whole = false }
+  if (whole) await write(q.doc)
+}
+addEventListener('pagehide', () => { const { doc, saved } = useStore.getState(); if (!doc || saved) return; try { localStorage.setItem(LATE, JSON.stringify({ doc: bare(doc), from: seen.get(doc.id) } satisfies Late)) } catch { /* full, or a private window */ } keep(doc).catch(() => {}) })
 export function readDoc(t: string): Doc { const d = JSON.parse(t); if (d?.v !== 1 || !Array.isArray(d.levels) || !d.levels.length || !d.style) throw new Error('Not a Myflat101 project file'); return unpackDoc(mend(d)) }
 /** Repairs what a damaged or hand-edited file can get wrong, so one bad number cannot break the page. */
 function mend(d: Doc): Doc {
   const num = (v: unknown, or: number, lo = -1e5, hi = 1e5) => typeof v === 'number' && isFinite(v) ? clamp(v, lo, hi) : or, ok = (...v: unknown[]) => v.every(n => typeof n === 'number' && isFinite(n) && Math.abs(n) < 1e5), list = <T,>(v: T[] | undefined) => (Array.isArray(v) ? v : []).filter(x => x && typeof x === 'object')
+  // Pictures must be in the file itself. One from the internet would tell its owner that this home was opened.
+  const inside = (v: unknown) => typeof v === 'string' && (!v || /^data:image\//i.test(v)); if (d.patterns) d.patterns = list(d.patterns).filter(p => typeof p.id === 'string' && inside(p.src))
   if (typeof d.id !== 'string') d.id = uid(); d.name = String(d.name ?? 'My home'); d.updated = num(d.updated, Date.now(), 0, 1e15); d.style = { ...STYLES[0], ...d.style }; d.myStyles = list(d.myStyles); d.levels = list(d.levels); if (!d.levels.length) throw new Error('No levels')
   d.levels.forEach((l, i) => {
     l.id ??= uid(); l.name = String(l.name ?? 'Level ' + (i + 1)); l.height = num(l.height, 260, 150, 1000)
@@ -190,7 +206,7 @@ function mend(d: Doc): Doc {
     const W = new Set(l.walls.map(w => w.id)); l.openings = list(l.openings).filter(o => o.id && W.has(o.wall) && ok(o.at, o.w) && o.w > 0); for (const o of l.openings) { o.h = num(o.h, 212, 1); o.sill = num(o.sill, 0, 0) }
     l.rooms = list(l.rooms).filter(r => r.id && ok(r.x, r.y)); l.items = list(l.items).filter(t => t.id && typeof t.kind === 'string' && ok(t.x, t.y))
     for (const t of l.items) { const D = DEF[t.kind]; t.w = num(t.w, D?.w ?? 60, .1, 3000) || 60; t.d = num(t.d, D?.d ?? 60, .1, 3000); t.h = num(t.h, D?.h ?? 60, .1, 1000); t.rot = num(t.rot, 0); t.elev = num(t.elev, 0, 0, 1000) }
-    if (l.underlay && !(typeof l.underlay.src === 'string' && ok(l.underlay.x, l.underlay.y, l.underlay.w, l.underlay.h) && l.underlay.w > 0 && l.underlay.h > 0)) delete l.underlay; if (l.underlay && l.walls.length) { const U = l.underlay as Record<string, unknown>; U.visible = false; delete U.clean; delete U.wiped; delete U.marks } if (l.faces) l.faces = list(l.faces)
+    if (l.underlay && !(inside(l.underlay.src) && ok(l.underlay.x, l.underlay.y, l.underlay.w, l.underlay.h) && l.underlay.w > 0 && l.underlay.h > 0)) delete l.underlay; if (l.underlay && l.walls.length) { const U = l.underlay as Record<string, unknown>; U.visible = false; delete U.clean; delete U.wiped; delete U.marks } if (l.faces) l.faces = list(l.faces)
   }); return d
 }
 

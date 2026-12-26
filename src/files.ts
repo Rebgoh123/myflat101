@@ -9,3 +9,5 @@ export function assetUrl(u: string): string {
   const s = atob(el.textContent!.trim()), b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i)
   const url = URL.createObjectURL(new Blob([b], { type: el.getAttribute('data-type') ?? '' })); el.remove(); made.set(n, url); return url
 }
+/** A list of made pictures or shapes that forgets the oldest one when it is full, so trying many things cannot fill the memory. */
+export function few<T>(most: number, gone?: (v: T) => void) { const m = new Map<string, T>(), set = m.set.bind(m); m.set = (k, v) => { set(k, v); if (m.size > most) { const [old, was] = m.entries().next().value!; m.delete(old); gone?.(was) } return m }; return m }

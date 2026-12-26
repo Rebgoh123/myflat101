@@ -2,6 +2,8 @@ import * as THREE from 'three'
 import type { Slab, FloorKind, Pattern } from './model'
 import type { Role } from './catalog'
 import { assetUrl } from './files'
+import { drawStone, SH, STONE, SW } from './stone'
+import StoneWorker from './stone.worker?worker&inline'
 const URLS = import.meta.glob('./assets/tex/*.webp', { query: '?url', eager: true, import: 'default' }) as Record<string, string>
 const cache = new Map<string, THREE.Texture>()
 const busy = new Set<string>()
@@ -26,7 +28,7 @@ const drawn = new Set<string>(), SHARED = /^(own|vinyl|slab|st|pol)\||^w\|(lime|
 const once = <T extends THREE.Material>(key: string, f: () => T): T => {
   let m = mats.get(key); if (m) { if (drawn.delete(key)) drawn.add(key); return m as T }
   m = f(); m.name = key; mats.set(key, m)
-  if ((m as THREE.MeshStandardMaterial).map instanceof THREE.CanvasTexture && !SHARED.test(key)) { drawn.add(key); if (drawn.size > 40) { const old = drawn.values().next().value!, q = mats.get(old) as THREE.MeshStandardMaterial | undefined; drawn.delete(old); mats.delete(old); q?.map?.dispose(); q?.dispose() } }
+  if ((m as THREE.MeshStandardMaterial).map instanceof THREE.CanvasTexture && !SHARED.test(key)) { drawn.add(key); if (drawn.size > 40) { const old = drawn.values().next().value!, q = mats.get(old) as THREE.MeshStandardMaterial | undefined; drawn.delete(old); mats.delete(old); q?.map?.dispose(); if (old.startsWith('k|')) q?.normalMap?.dispose(); q?.dispose() } }
   return m as T
 }
 /** Textures are normalised to 200/255 grey, so dividing that out makes the swatch colour true. */
@@ -226,30 +228,18 @@ const tileMat = (id: string, color: string) => once(`t|${id}|${color}`, () => {
   const m = new THREE.CanvasTexture(c); m.wrapS = m.wrapT = THREE.RepeatWrapping; m.repeat.copy(R.n.repeat); m.anisotropy = 16; m.colorSpace = THREE.SRGBColorSpace
   return new THREE.MeshStandardMaterial({ map: m, normalMap: R.n, normalScale: new THREE.Vector2(.55, .55), roughnessMap: R.r, roughness: 1 })
 })
-/** Printed stone porcelain: every tile is a different piece of the same stone. Matt, with thin joints. `t` is one tile and `s` one repeat, in metres. */
-const STONE: Record<string, { t?: [number, number]; s: [number, number]; rough: number }> = { layered: { t: [.6, .3], s: [2.4, 1.2], rough: .5 }, grit: { t: [.6, .3], s: [2.4, 1.2], rough: .78 }, veintile: { t: [.6, .6], s: [2.4, 1.2], rough: .42 }, veinslab: { s: [3.2, 1.6], rough: .55 } }
+let mason: Worker | null | undefined, asked = 0; const waiting = new Map<number, (a?: ImageBitmap, b?: ImageBitmap) => void>()
+/** Asks the worker for a stone. Answers with nothing when that is not possible here. */
+function carve(id: string, rgb: number[], done: (a?: ImageBitmap, b?: ImageBitmap) => void) {
+  if (mason === undefined) try { mason = new StoneWorker(); mason.onmessage = ({ data: { n, a, b } }) => { const f = waiting.get(n); waiting.delete(n); f?.(a, b) }; mason.onerror = () => { mason = null; const w = [...waiting.values()]; waiting.clear(); w.forEach(f => f()) } } catch { mason = null }
+  if (!mason) { done(); return } waiting.set(++asked, done); mason.postMessage({ n: asked, id, rgb })
+}
 const stoneMat = (id: string, color: string) => once(`k|${id}|${color}`, () => {
-  const { t, s, rough } = STONE[id], W = 2048, H = 1024, px = W / s[0], c = document.createElement('canvas'), q = document.createElement('canvas'); c.width = q.width = W; c.height = q.height = H; const x = c.getContext('2d')!, y = q.getContext('2d')!; let seed = 11
-  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, P = Float32Array.from({ length: 65536 }, rnd), mod = (a: number, n: number) => ((a % n) + n) % n
-  // Smooth noise that repeats every nx by ny cells, so the picture has no seam.
-  const noise = (u: number, v: number, nx: number, ny: number, k: number) => { const i = Math.floor(u), j = Math.floor(v), f = u - i, g = v - j, a = f * f * (3 - 2 * f), b = g * g * (3 - 2 * g), at = (p: number, r: number) => P[(mod(p, nx) + mod(r, ny) * 211 + k * 7919) & 65535]; return (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b }
-  const cloud = (u: number, v: number, n: number, k: number, o = 5) => { let r = 0, a = .5, m = n; for (let i = 0; i < o; i++) { r += a * noise(u * m * 2, v * m, m * 2, m, k + i); a *= .5; m *= 2 } return r * (32 / 31) }
-  const base = new THREE.Color(color).getStyle().match(/\d+/g)!.map(Number), D = x.createImageData(W, H), N = y.createImageData(W, H), h = new Float32Array(W * H), tw = t ? t[0] * px : W, th = t ? t[1] * px : H, moves = Array.from({ length: 64 }, () => [rnd(), rnd(), rnd() - .5])
-  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
-    const e = t ? Math.floor(i / tw) + Math.floor(j / th) * 8 : 0, mv = t ? moves[e % 64] : [0, 0, 0], u = mod(i / W + mv[0], 1), v = mod(j / H + mv[1], 1), fine = P[(i * 31 + j * 1777) & 65535] - .5; let l = 0
-    // Layered stone: long slanted streaks, a few of them opening into a pale or dark edge.
-    if (id === 'layered') { const w = (cloud(u, v, 3, 1) - .5) * .16, a = v + u + w, st = (n: number, k: number, m: number) => noise(u * m, a * n, m, n, k) - .5, hold = Math.max(0, cloud(u, v, 4, 21, 3) - .42) * 3.2, e = st(26, 14, 3), edge = Math.max(0, 1 - Math.abs(e) * 9); l = (cloud(u, v, 3, 8) - .5) * .09 + st(9, 3, 2) * .07 + st(22, 6, 4) * .055 + st(64, 9, 6) * .04 + edge * hold * (st(5, 17, 4) > 0 ? .1 : -.13) + fine * .035 }
-    else if (id === 'grit') { const b = cloud(u, v, 4, 2) - .5, st = cloud(mod(u, 1), mod(v * 6, 1), 4, 5) - .5, sp = noise(u * 512, v * 256, 512, 256, 4); l = b * .24 + st * .14 + fine * .11 + (sp > .82 ? -.24 * (sp - .82) / .18 : 0) + (sp < .1 ? .08 : 0) }
-    else { const b = cloud(u, v, 4, 6) - .5; l = b * (id === 'veintile' ? .34 : .14) + (cloud(u, v, 32, 8, 3) - .5) * .11 + fine * .035 }
-    h[j * W + i] = l; const m = 1 + l * (id === 'veintile' ? 1.3 : 1.15) + mv[2] * .045, o = (j * W + i) * 4; for (let k = 0; k < 3; k++) D.data[o + k] = base[k] * m; D.data[o + 3] = 255
-  }
-  x.putImageData(D, 0, 0)
-  if (id === 'veintile' || id === 'veinslab') { const slab = id === 'veinslab', n = slab ? 13 : 40; x.lineCap = 'round'; for (let i = 0; i < n; i++) { let a = (slab ? .62 : [.75, 1.35, 2.3, .3][i % 4]) + (rnd() - .5) * .3, X = rnd() * W, Y = rnd() * H, g = 40 + rnd() * (slab ? 90 : 60), al = (slab ? .62 : .6) * (.35 + rnd() * .65), w = slab ? 1.7 : 1.5; const pts: number[][] = [[X, Y]]; while (g-- > 0) { a += (rnd() - .5) * (slab ? .12 : .5); X += Math.cos(a) * 11; Y += Math.sin(a) * 11; pts.push([X, Y]) }
-    for (const [dx, dy] of [[0, 0], [-W, 0], [0, -H], [-W, -H], [W, 0]]) for (let k = 1; k < pts.length; k++) { const f = Math.sin((k / pts.length) * Math.PI); x.strokeStyle = `rgba(226,220,212,${(al * f * (.55 + P[(k * 7 + i * 131) & 65535] * .6)).toFixed(3)})`; x.lineWidth = w * (.6 + P[(k + i * 77) & 65535] * 1.3); x.beginPath(); x.moveTo(pts[k - 1][0] + dx, pts[k - 1][1] + dy); x.lineTo(pts[k][0] + dx, pts[k][1] + dy); x.stroke() } } }
-  if (t) { const dk = base.reduce((a, b) => a + b) < 330; x.fillStyle = dk ? 'rgba(20,18,17,.85)' : `rgba(${base.map(v => Math.round(v * .72)).join()},.9)`; for (let i = 0; i < W - 1; i += tw) x.fillRect(i, 0, 2, H); for (let j = 0; j < H - 1; j += th) x.fillRect(0, j, W, 2) }
-  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const o = (j * W + i) * 4, gx = h[j * W + ((i + 1) % W)] - h[j * W + i], gy = h[((j + 1) % H) * W + i] - h[j * W + i], e = t && (i % tw < 2.2 || j % th < 2.2); N.data[o] = 128 - gx * 300 + (t && i % tw < 1.2 ? 60 : 0); N.data[o + 1] = 128 + gy * 300; N.data[o + 2] = e ? 215 : 252; N.data[o + 3] = 255 } y.putImageData(N, 0, 0)
-  const T = (k: HTMLCanvasElement) => { const r = new THREE.CanvasTexture(k); r.wrapS = r.wrapT = THREE.RepeatWrapping; r.repeat.set(1 / s[0], 1 / s[1]); r.anisotropy = 16; return r }, map = T(c); map.colorSpace = THREE.SRGBColorSpace
-  return new THREE.MeshStandardMaterial({ map, normalMap: T(q), normalScale: new THREE.Vector2(.5, .5), roughness: rough })
+  const { s, rough } = STONE[id], cv = (fill: string) => { const c = document.createElement('canvas'); c.width = SW; c.height = SH; const x = c.getContext('2d')!; x.fillStyle = fill; x.fillRect(0, 0, SW, SH); return x }, x = cv(color), y = cv('#8080fc'), rgb = new THREE.Color(color).getStyle().match(/\d+/g)!.map(Number), key = `stone${id}${color}`
+  const T = (k: HTMLCanvasElement) => { const r = new THREE.CanvasTexture(k); r.wrapS = r.wrapT = THREE.RepeatWrapping; r.repeat.set(1 / s[0], 1 / s[1]); r.anisotropy = 16; return r }, map = T(x.canvas), bump = T(y.canvas); map.colorSpace = THREE.SRGBColorSpace
+  // Plain in its colour at first; the stone itself follows a moment later.
+  busy.add(key); carve(id, rgb, (a, b) => { if (a && b) { x.drawImage(a, 0, 0); y.drawImage(b, 0, 0); a.close(); b.close() } else drawStone(id, rgb, x, y); map.needsUpdate = bump.needsUpdate = true; busy.delete(key); onLoad() })
+  return new THREE.MeshStandardMaterial({ map, normalMap: bump, normalScale: new THREE.Vector2(.5, .5), roughness: rough })
 })
 /** The same stone tile for boxed-in baths and ledges. */
 export const stoneTile = (color: string) => stoneMat('grit', color)

@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 import data from './cloth.json'
+import { few } from './files'
 /** Cloth shapes: bedding, pillows and hanging clothes. */
-const cache = new Map<string, THREE.BufferGeometry>()
+const cache = few<THREE.BufferGeometry>(160, g => g.dispose())
 type Shape = { nx: number; nz: number; w: number; l: number; d: string }
 const DATA = data as Record<string, Shape>
 const raw = (k: string) => { const b = atob(DATA[k].d), u = new Uint8Array(b.length); for (let i = 0; i < u.length; i++) u[i] = b.charCodeAt(i); return new Int16Array(u.buffer) }
