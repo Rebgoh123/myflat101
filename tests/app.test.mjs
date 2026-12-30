@@ -24,3 +24,29 @@ test('a project file cannot fetch pictures from the internet', () => { const d =
 test('files that are not a home are refused', () => { for (const t of ['', '{}', '[]', '{"v":1,"levels":[]}', '{"v":2}']) assert.throws(() => M.readDoc(t)) })
 test('layouts start from the owner’s own walls', async () => { const { remember, samePlan, startOf } = await load('layouts.ts'), L = home().levels[0], own = structuredClone(L), now = structuredClone(L); now.walls.push(w('new', q(250, 0), q(250, 400))); const after = { ...now, first: remember(L, own, now) }; assert.ok(samePlan(startOf(after), own)); after.walls = after.walls.slice(1); assert.ok(!samePlan(startOf(after), own)) })
 test('the photo tool only works for pages that were allowed', { skip: spawnSync('python3', ['--version']).status !== 0 }, () => { const r = spawnSync('python3', ['tests/helper.py', 'helper'], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stdout + r.stderr) })
+
+test('a shop’s size is read however it is written', async () => {
+  const { readSize } = await load('wants.ts'), at = t => { const r = readSize(t); return r && [r.w, r.d, r.h, r.rest] }
+  assert.deepEqual(at('Grey sofa 234 x 99 x 87'), [234, 99, 87, 'Grey sofa']); assert.deepEqual(at('W234 x D99 x H87 cm').slice(0, 3), [234, 99, 87]); assert.deepEqual(at('L76 x D87 x H100').slice(0, 3), [76, 87, 100]); assert.deepEqual(at('2340 x 990 x 870 mm').slice(0, 3), [234, 99, 87]); assert.deepEqual(at('H75 × W160 × D80').slice(0, 3), [160, 80, 75]); assert.deepEqual(at('L273 X W101 X H82').slice(0, 3), [273, 101, 82]); assert.deepEqual(at('Width: 160 cm, Depth: 80 cm').slice(0, 3), [160, 80, undefined]); assert.deepEqual(at('80" x 35" x 30"').slice(0, 2), [203.2, 88.9])
+  for (const t of ['', 'Sofa', 'Sofa 3 seater', '0 x 0', '99999 x 5']) assert.equal(readSize(t), null, t)
+})
+test('a list goes to a sheet and comes back the same', async () => {
+  const { toSheet, fromSheet, cleanWants } = await load('wants.ts'), a = { id: 'a', kind: 'sofa3', type: 'Sofa', name: '=Grey "sofa"\tbig', w: 234, d: 99, h: 87, price: '$2,478', link: 'https://shop.example/x' }, r = fromSheet(toSheet([a]))
+  assert.equal(r.bad.length, 0); assert.deepEqual(r.rows, [{ name: '=Grey "sofa" big', type: 'Sofa', w: 234, d: 99, h: 87, price: '$2,478', link: 'https://shop.example/x' }])
+  assert.deepEqual(fromSheet('Height,Item,Width,Depth\n75,"Table, oak",160,80\n,Lamp,,').rows.map(x => [x.name, x.w, x.d, x.h]), [['Table, oak', 160, 80, 75]]); assert.equal(fromSheet('Sofa 234 x 99 x 87').rows[0].w, 234)
+  assert.equal(cleanWants([{ id: 'x', kind: 'sofa3', name: 'A', w: 200, d: 90, h: 80, link: 'javascript:alert(1)' }, { id: 'y', kind: 'sofa3', w: 1e9, d: 1, h: 1 }, null])[0].link, undefined); assert.equal(cleanWants('x'), undefined)
+})
+test('gaps are measured to the wall face, and problems are named', async () => {
+  const { judge, around } = await load('gaps.ts'), { analyse } = await load('model.ts'), d = home(), L = d.levels[0], g = analyse(L), t = L.walls[0].t / 2, it = (o) => ({ id: 'n', kind: 'sofa3', x: 250, y: 200, rot: 0, w: 200, d: 90, h: 80, elev: 0, ...o }), gap = (i, dir) => around(L, i).filter(r => r.dir === dir).map(r => Math.round(r.cm))
+  L.items = []; assert.deepEqual(gap(it(), 'left'), [Math.round(150 - t)]); assert.deepEqual(gap(it(), 'front'), [Math.round(155 - t)]); assert.deepEqual(gap(it({ rot: 90 }), 'front'), [Math.round(205 - t)])
+  assert.equal(judge(L, g, it()).state, 'ok'); assert.equal(judge(L, g, it({ y: 300 })).state, 'tight'); assert.equal(judge(L, g, it({ x: 100 })).state, 'no'); assert.equal(judge(L, g, it({ x: 900 })).state, 'no'); assert.equal(judge(L, g, it({ h: 400 })).state, 'no')
+  L.items = [{ id: 'c', kind: 'coffee', x: 250, y: 310, rot: 0, w: 100, d: 50, h: 40, elev: 0 }]; assert.deepEqual(gap(it(), 'front'), [40]); assert.equal(judge(L, g, it()).state, 'ok'); assert.match(judge(L, g, it({ y: 270 })).why.join(), /overlaps/)
+  // A coffee table in the empty corner of a corner sofa does not touch it.
+  L.items = [{ id: 'c', kind: 'coffee', x: 180, y: 240, rot: 0, w: 60, d: 50, h: 40, elev: 0 }]; const big = it({ kind: 'sofaL', w: 290, d: 170, side: 'right' }); assert.doesNotMatch(judge(L, g, big).why.join(), /overlaps/); assert.match(judge(L, g, { ...big, side: 'left' }).why.join(), /overlaps/)
+})
+
+test('a room is measured wall to wall, both parts of an L', async () => {
+  const { spans } = await load('model.ts'), S = P => spans(P).map(s => [s.across ? 'across' : 'down', Math.round(s.to - s.from)])
+  assert.deepEqual(S([q(0, 0), q(300, 0), q(300, 400), q(0, 400)]), [['across', 300], ['down', 400]])
+  assert.deepEqual(S([q(0, 0), q(300, 0), q(300, 300), q(600, 300), q(600, 600), q(0, 600)]), [['across', 600], ['across', 300], ['down', 600], ['down', 300]]); assert.deepEqual(spans([]), [])
+})

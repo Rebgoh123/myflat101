@@ -88,7 +88,7 @@ const WORDS: [RegExp, string | ((w?: number) => string)][] = [
   [/round coffee/, 'coffeeR'], [/coffee table/, 'coffee'], [/bedside|nightstand/, 'night'], [/side table|end table/, 'side'], [/round (dining )?table/, 'tableR'], [/desk lamp/, 'desklamp'], [/desk/, 'desk'], [/tv (console|bench|unit|stand)|entertainment|media console/, 'tvunit'], [/table lamp/, 'tablelamp'], [/floor lamp/, 'floorlamp'], [/pendant/, 'pendant'], [/ceiling fan/, 'fan'], [/ceiling (light|lamp)/, 'ceiling'], [/table/, 'table'],
   [/king/, 'bedK'], [/queen|double bed/, 'bedQ'], [/single bed/, 'bedS'], [/\bcot\b|crib/, 'cot'], [/bed\b/, w => w && w < 125 ? 'bedS' : w && w > 185 ? 'bedK' : 'bedQ'], [/wardrobe/, 'wardrobe'], [/chest of drawers|dresser/, 'dresser'], [/sideboard|buffet|credenza/, 'sideboard'], [/book ?case|shel(f|ves|ving)/, 'shelf'], [/round rug/, 'rugR'], [/rug|carpet/, 'rug'], [/mirror/, 'mirror'], [/fridge|refrigerator/, 'fridge'], [/curtain/, 'curtain'], [/blind/, 'blind'], [/vanity|basin/, 'vanity'], [/bath ?tub/, 'bath'], [/television|\btv\b/, 'tv'], [/vase/, 'vase'], [/plant/, 'plantS'],
 ]
-function kindOf(type: string, name: string, w?: number) {
+export function kindOf(type: string, name: string, w?: number) {
   const t = type.toLowerCase(); if (t === 'made') type = ''; const k = KINDS.find(d => d.kind.toLowerCase() === t || d.name.toLowerCase() === t); if (k) return k.kind
   for (const q of [t.replace(/[_-]/g, ' '), name.toLowerCase()]) { const m = q && WORDS.find(([r]) => r.test(q)); if (m) return typeof m[1] === 'string' ? m[1] : m[1](w) } return ''
 }

@@ -7,6 +7,7 @@ import { isOuter, fit, hack, join, joinAll, merge, settleAll, shape, split, stra
 import { STYLES } from './styles'
 import { dressed, hold, recolour, themeOf, type Before, type Theme } from './themes'
 import { DEF, nameOf } from './catalog'
+import { cleanWants } from './wants'
 import { followFaces, type Run } from './faces'
 import { onWall, openWall, stick } from './carpentry'
 import { shelterDoor } from './conceal'
@@ -102,7 +103,7 @@ export const useStore = create<S>((set, get) => ({
     const { doc, level, sel } = get(); if (!doc) return false; const L = doc.levels[level], g = analyse(L), d = DEF[kind]
     const only = g.faces.find(f => f.room && f.room.id === get().focus), f = only ? only : sel?.type === 'room' ? g.faces.find(f => f.room?.id === sel.id) : sel?.type === 'item' ? faceAt(g, L.items.find(i => i.id === sel.id) ?? { x: 0, y: 0 }) : [...g.faces].sort((a, b) => b.area - a.area)[0]
     const q = p ?? f?.label ?? { x: 300, y: 300 }, it: Item = { id: uid(), kind, x: q.x, y: q.y, rot: 0, w: d.w, d: d.d, h: Math.min(d.h, L.height - (d.lamp === 1 ? 0 : d.elev ?? 0)), elev: d.lamp === 1 ? L.height - d.h : d.elev ?? 0 }
-    if (like) { Object.assign(it, like); it.h = Math.min(it.h, L.height - (d.lamp === 1 ? 0 : it.elev)); if (d.lamp === 1) it.elev = L.height - it.h }
+    if (like) { Object.assign(it, like); if (!like.want) it.h = Math.min(it.h, L.height - (d.lamp === 1 ? 0 : it.elev)); if (d.lamp === 1) it.elev = L.height - it.h }
     if (kind === 'boxup') { it.front ??= 'doors'; it.w = like?.w ?? 160; const v = p ? stick(L, g, it, p) : openWall(L, g, q, it.w, it.d); if (v) Object.assign(it, v) }
     // Nobody pointed at a place, so it goes where there is room: the room being looked at, or else one meant for it.
     let clear = true
@@ -129,7 +130,7 @@ export const useStore = create<S>((set, get) => ({
     get().edit(l => { if (sel.type === 'item') { const it = l.items.find(i => i.id === sel.id), on = it ? new Set(riders(l.items, it).map(i => i.id)) : new Set(); l.items = l.items.filter(i => i.id !== sel.id && !on.has(i.id)) } if (sel.type === 'opening') l.openings = l.openings.filter(i => i.id !== sel.id); if (sel.type === 'wall') sel.at === undefined ? l.walls = l.walls.filter(i => i.id !== sel.id) : hack(l, sel.id, sel.at); if (sel.type === 'underlay') delete l.underlay }, { sync: sel.type === 'wall' })
     set({ sel: null, preview: null }); get().say(sel.type === 'wall' ? 'Wall removed.' : sel.type === 'opening' ? 'Removed. The wall is closed up again.' : 'Removed.', true)
   },
-  duplicate: () => { const { sel, doc, level } = get(); if (sel?.type !== 'item') return; const it = doc!.levels[level].items.find(i => i.id === sel.id)!, c = { ...it, lock: undefined, id: uid(), x: it.x + 25, y: it.y + 25 }; if (it.kind === 'boxup' && !it.loose) { const L = doc!.levels[level], a = (it.rot * Math.PI) / 180, g = analyse(L); Object.assign(c, [1, -1].map(k => stick(L, g, { ...c, x: it.x, y: it.y }, { x: it.x + Math.cos(a) * it.w * k, y: it.y + Math.sin(a) * it.w * k })).sort((p, q) => dist(q, it) - dist(p, it))[0]) } get().edit(l => { l.items.push(c) }); set({ sel: { type: 'item', id: c.id } }) },
+  duplicate: () => { const { sel, doc, level } = get(); if (sel?.type !== 'item') return; const it = doc!.levels[level].items.find(i => i.id === sel.id)!, c = { ...it, lock: undefined, want: undefined, id: uid(), x: it.x + 25, y: it.y + 25 }; if (it.kind === 'boxup' && !it.loose) { const L = doc!.levels[level], a = (it.rot * Math.PI) / 180, g = analyse(L); Object.assign(c, [1, -1].map(k => stick(L, g, { ...c, x: it.x, y: it.y }, { x: it.x + Math.cos(a) * it.w * k, y: it.y + Math.sin(a) * it.w * k })).sort((p, q) => dist(q, it) - dist(p, it))[0]) } get().edit(l => { l.items.push(c) }); set({ sel: { type: 'item', id: c.id } }) },
   furnish: (ids, th, redo) => {
     const { doc, level } = get(); if (!doc) return; const own = redo?.start ?? doc.levels[level], plan = th?.lay?.plan ?? redo?.plan, L = plan ? { ...own, ...(JSON.parse(JSON.stringify(plan)) as Plan) } : own, g = analyse(L), g0 = plan ? analyse(own) : g, notes = { ...get().notes }, add: Item[] = []; const faces = g.faces.filter(f => f.room && ids.includes(f.room.id))
     // Built pieces stay. Only the ones an earlier theme brought along make way for the next theme's.
@@ -199,13 +200,13 @@ function mend(d: Doc): Doc {
   const num = (v: unknown, or: number, lo = -1e5, hi = 1e5) => typeof v === 'number' && isFinite(v) ? clamp(v, lo, hi) : or, ok = (...v: unknown[]) => v.every(n => typeof n === 'number' && isFinite(n) && Math.abs(n) < 1e5), list = <T,>(v: T[] | undefined) => (Array.isArray(v) ? v : []).filter(x => x && typeof x === 'object')
   // Pictures must be in the file itself. One from the internet would tell its owner that this home was opened.
   const inside = (v: unknown) => typeof v === 'string' && (!v || /^data:image\//i.test(v)); if (d.patterns) d.patterns = list(d.patterns).filter(p => typeof p.id === 'string' && inside(p.src))
-  if (typeof d.id !== 'string') d.id = uid(); d.name = String(d.name ?? 'My home'); d.updated = num(d.updated, Date.now(), 0, 1e15); d.style = { ...STYLES[0], ...d.style }; d.myStyles = list(d.myStyles); d.levels = list(d.levels); if (!d.levels.length) throw new Error('No levels')
+  if (typeof d.id !== 'string') d.id = uid(); d.name = String(d.name ?? 'My home'); d.updated = num(d.updated, Date.now(), 0, 1e15); d.style = { ...STYLES[0], ...d.style }; d.myStyles = list(d.myStyles); const wants = cleanWants(d.wants); if (wants) d.wants = wants; else delete d.wants; d.levels = list(d.levels); if (!d.levels.length) throw new Error('No levels')
   d.levels.forEach((l, i) => {
     l.id ??= uid(); l.name = String(l.name ?? 'Level ' + (i + 1)); l.height = num(l.height, 260, 150, 1000)
     l.walls = list(l.walls).filter(w => w.id && w.a && w.b && ok(w.a.x, w.a.y, w.b.x, w.b.y) && dist(w.a, w.b) > .5); for (const w of l.walls) if (!ok(w.t)) w.t = 10
     const W = new Set(l.walls.map(w => w.id)); l.openings = list(l.openings).filter(o => o.id && W.has(o.wall) && ok(o.at, o.w) && o.w > 0); for (const o of l.openings) { o.h = num(o.h, 212, 1); o.sill = num(o.sill, 0, 0) }
     l.rooms = list(l.rooms).filter(r => r.id && ok(r.x, r.y)); l.items = list(l.items).filter(t => t.id && typeof t.kind === 'string' && ok(t.x, t.y))
-    for (const t of l.items) { const D = DEF[t.kind]; t.w = num(t.w, D?.w ?? 60, .1, 3000) || 60; t.d = num(t.d, D?.d ?? 60, .1, 3000); t.h = num(t.h, D?.h ?? 60, .1, 1000); t.rot = num(t.rot, 0); t.elev = num(t.elev, 0, 0, 1000) }
+    for (const t of l.items) { const D = DEF[t.kind]; t.w = num(t.w, D?.w ?? 60, .1, 3000) || 60; t.d = num(t.d, D?.d ?? 60, .1, 3000); t.h = num(t.h, D?.h ?? 60, .1, 1000); t.rot = num(t.rot, 0); t.elev = num(t.elev, 0, 0, 1000); if (t.title !== undefined) { if (typeof t.title === 'string' && t.title) t.title = t.title.slice(0, 60); else delete t.title } if (t.want !== undefined && typeof t.want !== 'string') delete t.want }
     if (l.underlay && !(inside(l.underlay.src) && ok(l.underlay.x, l.underlay.y, l.underlay.w, l.underlay.h) && l.underlay.w > 0 && l.underlay.h > 0)) delete l.underlay; if (l.underlay && l.walls.length) { const U = l.underlay as Record<string, unknown>; U.visible = false; delete U.clean; delete U.wiped; delete U.marks } if (l.faces) l.faces = list(l.faces)
   }); return d
 }

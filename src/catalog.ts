@@ -25,7 +25,7 @@ export const CATALOG: Def[] = [
   d('db', 'DB box (electrical)', 'Built-ins', 60, 22, 90, 'white', 'metal', { ...M, elev: 110 }), d('made', 'Your own furniture', 'Built-ins', 100, 40, 80, 'wood', 'metal', W), d('boxup', 'Custom box-up', 'Built-ins', 120, 40, 260, 'white', 'wood', W), d('stairs', 'Stairs', 'Built-ins', 95, 300, 270, 'wood', 'white'), d('column', 'Column', 'Built-ins', 35, 35, 260, 'white', 'white'), d('screen', 'Slatted screen', 'Built-ins', 120, 8, 240, 'wood', 'wood'),
 ]
 /** What to call a piece: the name its maker gave it, or what it is. */
-export const nameOf = (i: { kind: string; make?: { name?: string } }) => i.make?.name || DEF[i.kind].name
+export const nameOf = (i: { kind: string; title?: string; make?: { name?: string } }) => i.title || i.make?.name || DEF[i.kind].name
 export const DEF: Record<string, Def> = Object.fromEntries(CATALOG.map(c => [c.kind, c]))
 /** What a piece is for, so it can be swapped for another that does the same job. */
 const job = (c: Def): string => { const n = c.name.toLowerCase(); return c.lamp ? c.lamp === 1 ? 'hung light' : 'lamp' : /rug|carpet/.test(n) ? 'rug' : /plant/.test(n) ? 'plant' : /sofa/.test(n) ? 'sofa' : /armchair|lounge/.test(n) ? 'armchair' : /\bbed\b/.test(n) ? 'bed' : /coffee|side table/.test(n) || /footstool/.test(n) ? 'low table' : c.cat === 'Dining' && /table/.test(n) ? 'table' : /chair|stool|bench/.test(n) && c.cat !== 'Bathroom' ? 'chair' : /wardrobe/.test(n) ? 'wardrobe' : /curtain|blind/.test(n) ? 'window' : /console|sideboard/.test(n) ? 'console' : /mirror/.test(n) ? 'mirror' : /basin|vanity/.test(n) ? 'basin' : /bath\b|shower/.test(n) ? 'bath' : /fridge/.test(n) ? 'fridge' : /hob/.test(n) ? 'hob' : /desk/.test(n) ? 'desk' : c.kind }

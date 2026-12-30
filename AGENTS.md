@@ -14,6 +14,8 @@ Do this when they give you a shop link, a PDF, screenshots or a photo of a built
 4. Run `npm run catalogue catalogues/<shop-name>.json`. Fix anything it marks by checking the shop again, not by guessing.
 5. Tell the person what you added, and what you left out and why. The app shows it under Add furniture > a room > Ready pieces and shops, in a tab with the catalogue's name.
 
+For pieces the person is still choosing between, sizes are enough: give them a tab-separated table with the columns Name, Type, Width (cm), Depth (cm), Height (cm), Price, Link. They paste it under Add furniture > Try a piece by its size > Add many from Google Sheets, and drag each piece onto their plan to see if it fits.
+
 Pieces with a missing or unlikely size stay out of the library until they are fixed.
 
 ## Please keep to these
