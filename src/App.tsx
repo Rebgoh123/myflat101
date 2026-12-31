@@ -426,7 +426,7 @@ function Wardrobe({ it, up }: { it: Level['items'][number]; up: (f: (i: Level['i
 type Light = 'day' | 'warm' | 'lamps' | 'evening'
 const lit = (l: Light) => l === 'lamps' || l === 'evening'
 type Shot = { name: string; url: string; kind: Kind; w: number; /** The home it shows. */ doc?: string }
-const pause = (ms: number) => new Promise(r => setTimeout(r, ms)), GRADES: Record<string, [string, number, number]> = { draft: ['Quick', 1200, 20], good: ['Good', 1600, 70], best: ['4K', 3840, 128] }
+const pause = (ms: number) => new Promise(r => setTimeout(r, ms)), GRADES: Record<string, [string, number, number]> = { draft: ['Quick', 1200, 30], good: ['Good', 1600, 48], best: ['4K', 3840, 96] }
 const KINDS: [Kind, string, string][] = [['photo', 'Photo', 'A picture from inside the room'], ['360', '360° view', 'Look all round one room'], ['tour', '360° tour', 'Go from room to room'], ['cut', 'Cutaway', 'The room opened up, on its plan']]
 /** A picture that can be dragged to look around in. */
 export function Look360({ url }: { url: string }) {

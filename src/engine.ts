@@ -17,6 +17,9 @@ import { build, compact, onModelLoaded, rbox, SIM } from './furniture'
 import { assetUrl } from './files'
 import { panes } from './walls'
 import { grains, meter, plainly, room } from './bounce'
+import { away, Still } from './still'
+import { Fine } from './fine'
+import Outlook from './outlook.worker?worker&inline'
 import { Denoiser } from './denoise'
 import { bends, panelAt, gapAt } from './carpentry'
 import { floorMat, glass, glow, ownFloors, wash, onTexture, paint, plain, roleMat, slats } from './materials'
@@ -28,7 +31,10 @@ type Hooks = { select(s: Hit): void; hover(s: Hit): void; /** Nowhere to walk to
 /** Everything about a piece that changes its shape or surface, so nothing is missed when a choice is added. */
 const looks = ({ id, x, y, rot, elev, lock, ...rest }: Item) => JSON.stringify(rest)
 /** Keeps paint, cloth and wood the colour of their swatch. */
-const TONE = THREE.NeutralToneMapping
+type Spot = { s: number; x: number; y: number; yaw: number }
+/** Best places to stand in each room, worked out once for each version of the home. */
+const SPOTS = new WeakMap<object, Map<string, Spot[]>>()
+export const TONE = THREE.NeutralToneMapping
 /** How high a wall is left standing, in cm, when it is in the way of the view. */
 const LOW = 90
 type WallGroup = { /** Makes the low version, once it is needed. */ low(): THREE.Group; s?: THREE.Group; sides: [string | undefined, string | undefined]; n: THREE.Vector3; g: THREE.Group; mid: THREE.Vector3; out: THREE.Vector3 | null; a: Pt; b: Pt; level: number }
@@ -71,6 +77,8 @@ export class Engine {
       const half = Math.floor(t.image.height / 2) * t.image.width * 4; for (let i = half; i < e.length; i += 4) { e[i] = .98; e[i + 1] = .94; e[i + 2] = .88 } // daylight bounced off the ground and neighbouring blocks
       const ev = new THREE.DataTexture(e, t.image.width, t.image.height, THREE.RGBAFormat, THREE.FloatType, THREE.EquirectangularReflectionMapping, THREE.RepeatWrapping, THREE.ClampToEdgeWrapping, THREE.LinearFilter, THREE.LinearFilter); ev.flipY = t.flipY; ev.needsUpdate = true
       t.mapping = THREE.EquirectangularReflectionMapping; t.needsUpdate = true; this.sky = t; this.env = ev; this.scene.environment = ev; this.light()
+      // Neighbouring blocks and trees outside the windows, drawn in the background. If a browser cannot do it, there is only sky.
+      const k = new Outlook(); k.onmessage = v => { k.terminate(); if (this.disposed && Engine.resting !== this) return; const W = 3072, o = new THREE.DataTexture(v.data, W, W / 2, THREE.RGBAFormat, THREE.HalfFloatType, THREE.EquirectangularReflectionMapping, THREE.RepeatWrapping, THREE.ClampToEdgeWrapping, THREE.LinearFilter, THREE.LinearFilter); o.flipY = t.flipY; o.needsUpdate = true; this.sky?.dispose(); this.sky = o; this.light(); this.shadow() }; k.onerror = () => k.terminate(); k.postMessage({ data: d, width: t.image.width, height: t.image.height })
     })
     RectAreaLightUniformsLib.init(); for (let i = 0; i < 4; i++) { const l = new THREE.RectAreaLight('#fbfaf6', 0, 1, 1); l.visible = false; this.panes.push(l); s.parent!.add(l) }
     { const b = this.beam; b.castShadow = true; b.shadow.mapSize.set(1024, 1024); b.shadow.camera.near = .3; b.shadow.bias = -.0006; b.shadow.normalBias = .02; b.visible = false; this.scene.add(b, b.target) }
@@ -84,8 +92,10 @@ export class Engine {
     e.el = el; e.hooks = hooks; e.disposed = false; e.keys.clear(); e.framed = ''; e.roomy = false; e.focusId = null; e.wantHover = false; e.orbit.enabled = true; e.cutHold = false; if (e.mode === 'walk') e.setMode('orbit')
     el.appendChild(e.renderer.domElement); e.sizes.observe(el); e.resize(); e.shadow(); cancelAnimationFrame(e.raf); e.loop(0); return e }
   wake(n = 2) { this.dirty = Math.max(this.dirty, n) }
-  shadow() { this.shade = this.relit = true; this.wake(3) }
-  rest() { this.disposed = true; cancelAnimationFrame(this.raf); this.sizes.disconnect(); this.renderer.domElement.remove(); Engine.resting = this }
+  shadow() { this.shade = this.relit = true; this.version++; this.wake(3) }
+  /** Goes up with every change to the home or its light, so real light knows when to start afresh. */
+  version = 0; away = 0; real?: Still; seen = new THREE.Matrix4(); seenAt = 0
+  rest() { this.disposed = true; this.real?.dispose(); this.real = undefined; cancelAnimationFrame(this.raf); this.sizes.disconnect(); this.renderer.domElement.remove(); Engine.resting = this }
   resize() {
     if (this.busy) return
     const w = this.el.clientWidth || 1, h = this.el.clientHeight || 1
@@ -311,7 +321,7 @@ export class Engine {
   placeLamps() {
     const l = [...this.items.values()].filter(e => DEF[e.it.kind].lamp && e.level === this.level).sort((a, b) => DEF[b.it.kind].lamp! - DEF[a.it.kind].lamp!)
     const on = this.night()
-    this.lamps.forEach((p, i) => { const e = l[i]; if (!e) { p.intensity = 0; return } const k = e.it.kind; p.position.copy(e.g.position); p.position.y += k === 'ceiling' ? -.18 : k === 'fan' || k === 'barlight' ? -.06 : k === 'pendant' ? .15 : k === 'floorlamp' ? e.it.h / 100 - .12 : .3; p.intensity = on * DEF[k].lamp! * 7 })
+    this.lamps.forEach((p, i) => { const e = l[i]; if (!e) { p.intensity = 0; return } const k = e.it.kind; p.position.copy(e.g.position); p.position.y += k === 'ceiling' ? -.18 : k === 'fan' || k === 'barlight' ? -.06 : k === 'pendant' ? .15 : k === 'floorlamp' ? e.it.h / 100 - .12 : k === 'floorlampT' ? e.it.h / 100 - .3 : .3; p.intensity = on * DEF[k].lamp! * 7 })
     // Hidden ceiling lights share whatever lamps are left over.
     let k = l.length; if (this.doc) for (const f of this.graph.faces) { const z = k < this.lamps.length && lowered(this.graph, f, this.doc.levels[this.level].height); if (!z || !z.lights.length) continue; const p = this.lamps[k++], q = z.areas[0].hole ? f.label : { x: (z.lights[0].a.x + z.lights[0].b.x) / 2 - z.lights[0].n.x * 30, y: (z.lights[0].a.y + z.lights[0].b.y) / 2 - z.lights[0].n.y * 30 }; p.position.set(q.x / 100, this.y0 + this.doc.levels[this.level].height / 100 - .35, q.y / 100); p.intensity = on * 5 }
     ;(wash() as THREE.MeshBasicMaterial).opacity = lerp(.16, .95, on)
@@ -527,12 +537,16 @@ export class Engine {
   }
   loop = (t: number) => {
     if (this.disposed) return; this.raf = requestAnimationFrame(this.loop); const dt = Math.min(.05, (t - this.last) / 1000); this.last = t
-    if (this.busy || !this.doc) return
+    if (this.busy || !this.doc) { this.real?.hide(); return }
     if (this.mode === 'walk') this.step(dt); else { this.turn(dt); this.orbit.update() }
     if (this.mode === 'walk' && Math.abs(this.goal - this.gain) > .01) { this.gain = lerp(this.goal, this.gain, Math.exp(-dt * 7)); this.expose(); this.wake() }
-    if (this.dirty > 0) { this.dirty--; this.ceilings.visible = this.mode === 'walk'; this.ground.visible = this.mode === 'orbit'; this.ground.position.y = -.13; for (const e of this.items.values()) if (['ceiling', 'fan', 'barlight'].includes(e.it.kind)) e.g.visible = this.mode === 'walk' || e.it.id === this.sel && this.has(e); this.cut(); this.pace(t); if (this.shade && (this.drawn++ % 3 === 0 || this.dirty < 2)) { this.renderer.shadowMap.needsUpdate = true; this.shade = false } this.relight(); this.composer.render(); this.still = 0; if (this.fine) { this.fine = 0; this.shade = true } }
+    if (this.dirty > 0 && this.real && (this.mode !== 'walk' || this.seenAt !== this.version || !this.camera.matrixWorld.equals(this.seen))) this.real.hide()
+    // Real light holds a lot of memory, so it is let go half a minute after leaving the inside view.
+    if (this.mode === 'walk') this.away = t; else if (this.real && t - this.away > 30000) { this.real.dispose(); this.real = undefined }
+    if (this.dirty > 0) { this.dirty--; this.seenAt = this.version; this.seen.copy(this.camera.matrixWorld); this.ceilings.visible = this.mode === 'walk'; this.ground.visible = this.mode === 'orbit'; this.ground.position.y = -.13; for (const e of this.items.values()) if (['ceiling', 'fan', 'barlight'].includes(e.it.kind)) e.g.visible = this.mode === 'walk' || e.it.id === this.sel && this.has(e); this.cut(); this.pace(t); if (this.shade && (this.drawn++ % 3 === 0 || this.dirty < 2)) { this.renderer.shadowMap.needsUpdate = true; this.shade = false } this.relight(); this.composer.render(); this.still = 0; if (this.fine) { this.fine = 0; this.shade = true } }
     else if (this.quality < 1) { if (++this.still > 12) { this.quality = 1; this.slow = 0; this.weak = true; this.resize() } } // sharp again once you stop
     else if (++this.still > 5 && this.fine < (this.weak ? 10 : 24)) this.refine()
+    else if (this.still === 32 && this.mode === 'walk' && !this.weak) if (away()) this.still = 31; else { this.real ??= new Still(this); void this.real.start() }
   }
   // ---------- pointer
   /** Set while something is about to be placed, so the fit can be shown under the mouse. */
@@ -625,13 +639,19 @@ export class Engine {
       else if (i.kind === 'bells') { const n = Math.max(1, Math.round(i.w / 32)), a = i.rot * Math.PI / 180; for (let k = 0; k < n; k++) { const u = (k - (n - 1) / 2) * Math.min(.3, (i.w / 100 - .12) / Math.max(1, n - 1)); scene.add(panel(x + Math.cos(a) * u, y + .03, z + Math.sin(a) * u, .13, .13, 1.1)) } }
       else if (i.kind === 'pendant') scene.add(panel(x, y - .02, z, .24, .24, 2.6))
       else if (i.kind === 'floorlamp') { const q = y + h - .27; scene.add(panel(x, q - .01, z, .3, .3, .8), panel(x, q + .27, z, .24, .24, 1.1, true)) }
+      else if (i.kind === 'floorlampT') { const a = i.rot * Math.PI / 180, W = i.w / 35, D = i.d / 25, T = i.h / 167; for (const [u, v, q] of [[.14, .06, 1.52], [-.14, .05, 1.19]]) scene.add(panel(x + Math.cos(a) * u * W - Math.sin(a) * v * D, y + q * T, z + Math.sin(a) * u * W + Math.cos(a) * v * D, .1, .1, .8)) }
       else if (i.kind === 'tablelamp') scene.add(panel(x, y + h * .5, z, .2, .2, .45), panel(x, y + h, z, .16, .16, .5, true)) }
     // Hidden strips shine up from behind the edge of a lowered ceiling.
     const H = this.doc.levels[this.level].height; for (const f of this.graph.faces) { const s = Math.hypot(f.label.x / 100 - c.x, f.label.y / 100 - c.z) < 9 && lowered(this.graph, f, H); if (s) for (const e of s.lights) { const w = dist(e.a, e.b) / 100 - .04; if (w < .2) continue; const l = new THREE.RectAreaLight('#ffdcae', 1.5 * w / (w * .04), w, .04), u = new THREE.Vector3(e.b.x - e.a.x, 0, e.b.y - e.a.y).normalize(), d = new THREE.Vector3(0, -1, 0); l.position.set((e.a.x + e.b.x) / 200 + e.n.x * .04, this.y0 + (H - s.drop) / 100 + .035, (e.a.y + e.b.y) / 200 + e.n.y * .04); l.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(u, d.clone().cross(u), d)); scene.add(l) } }
   }
   /** Stands where a photographer would: a clear corner, camera at chest height and dead level, with the most furniture and a window in view. */
   shoot(id: string, angle = 0) {
-    const f = this.graph.faces.find(f => f.room?.id === id); if (!f) return; this.camera.updateProjectionMatrix(); const L = this.doc.levels[this.level], half = 38 * Math.PI / 180, things = this.solid(), W = this.solids, xs = f.poly.map(p => p.x), ys = f.poly.map(p => p.y), wide = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys))
+    const f = this.graph.faces.find(f => f.room?.id === id); if (!f) return; this.camera.updateProjectionMatrix(); const half = 38 * Math.PI / 180, L = this.doc.levels[this.level], known = SPOTS.get(L) ?? SPOTS.set(L, new Map()).get(L)!, picks = known.get(id) ?? this.spots(f, half); known.set(id, picks)
+    const best = picks[angle % Math.max(1, picks.length)] ?? { x: f.label.x, y: f.label.y, yaw: 0 }
+    this.path = []; this.pos.set(best.x / 100, this.y0 + 1.2, best.y / 100); this.yaw = best.yaw; this.pitch = 0; this.camera.aspect = 1.5; this.camera.fov = 2 * Math.atan(Math.tan(half) / 1.5) * 180 / Math.PI; this.camera.updateProjectionMatrix(); this.step(0); this.wake(4); return picks.length
+  }
+  private spots(f: Graph['faces'][number], half: number): Spot[] {
+    const L = this.doc.levels[this.level], things = this.solid(), W = this.solids, xs = f.poly.map(p => p.x), ys = f.poly.map(p => p.y), wide = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys))
     const clear = (a: Pt, b: Pt, upto = .92) => { const n = Math.max(2, Math.ceil(dist(a, b) / 12)); for (let i = 1; i < n * upto; i++) { const p = { x: a.x + (b.x - a.x) * i / n, y: a.y + (b.y - a.y) * i / n }; if (W.some(e => project(p, e.a, e.b).d < 5)) return false } return true }
     const its = L.items.filter(i => inside(i, f.poly) && !DEF[i.kind].flat && i.elev < 230 && i.kind !== 'curtain').map(i => ({ p: { x: i.x, y: i.y }, r: Math.max(i.w, i.d) / 2, tall: i.elev < 100 && i.elev + i.h > 95, v: /sofa|bed|table$|tableR|coffee|tvunit|my_|base|hob|vanity/.test(i.kind) ? 3 : i.elev || i.w * i.d < 1500 ? .5 : 1.4 }))
     const wins = L.openings.filter(o => o.kind === 'window' || o.kind === 'sliding').flatMap(o => { const w = L.walls.find(w => w.id === o.wall)!, n = dist(w.a, w.b) || 1, p = { x: w.a.x + (w.b.x - w.a.x) * o.at / n, y: w.a.y + (w.b.y - w.a.y) * o.at / n }; return this.graph.edges.some(e => e.wall === w && f.poly.some((q, i) => project(p, q, f.poly[(i + 1) % f.poly.length]).d < w.t / 2 + 4)) ? [p] : [] })
@@ -654,9 +674,8 @@ export class Engine {
       }
     }
     // The best view, then ones that look properly different.
-    all.sort((a, b) => b.s - a.s); const picks: typeof all = []; for (const c of all) { if (picks.length > 3 || picks.length && c.s < all[0].s - 14) break; if (picks.every(q => dist(q, c) > 160 || Math.abs(Math.atan2(Math.sin(q.yaw - c.yaw), Math.cos(q.yaw - c.yaw))) > .75)) picks.push(c) }
-    const best = picks[angle % Math.max(1, picks.length)] ?? { x: f.label.x, y: f.label.y, yaw: 0 }
-    this.path = []; this.pos.set(best.x / 100, this.y0 + 1.2, best.y / 100); this.yaw = best.yaw; this.pitch = 0; this.camera.aspect = 1.5; this.camera.fov = 2 * Math.atan(Math.tan(half) / 1.5) * 180 / Math.PI; this.camera.updateProjectionMatrix(); this.step(0); this.wake(4); return picks.length
+    all.sort((a, b) => b.s - a.s); const picks: Spot[] = []; for (const c of all) { if (picks.length > 3 || picks.length && c.s < all[0].s - 14) break; if (picks.every(q => dist(q, c) > 160 || Math.abs(Math.atan2(Math.sin(q.yaw - c.yaw), Math.cos(q.yaw - c.yaw))) > .75)) picks.push(c) }
+    return picks
   }
   /** Stands at the most open spot of a room, at eye height, for a view all the way round. */
   openSpot(id: string, away?: Pt): { x: number; y: number; yaw: number } | undefined {
@@ -706,8 +725,8 @@ export class Engine {
     const [{ WebGLPathTracer }, { sorter }] = await Promise.all([import('three-gpu-pathtracer'), import('./sort')])
     if (this.mode === 'walk') this.step(0); if (aspect) { this.camera.aspect = aspect; this.camera.updateProjectionMatrix() } this.camera.updateMatrixWorld()
     const open = this.gain; this.gain = 1; this.expose()
-    const r = this.renderer, pr = r.getPixelRatio(), exp = r.toneMappingExposure, walk = this.mode === 'walk', scene = this.flatten(), pt = new WebGLPathTracer(r); this.busy = true
-    let dn: Denoiser | null = null; const lit = walk && this.portals(scene); if (walk && lamps) { for (const l of [...scene.children]) if ((l as THREE.PointLight).isPointLight) scene.remove(l); this.fittings(scene); glow.emissiveIntensity = 3.2 }
+    const r = this.renderer, pr = r.getPixelRatio(), exp = r.toneMappingExposure, walk = this.mode === 'walk', breath = () => new Promise<void>(q => setTimeout(q, 30)); this.busy = true; await breath(); const scene = this.flatten(), pt = new WebGLPathTracer(r)
+    let dn: Denoiser | null = null, fine: Fine | null = null; await breath(); const lit = walk && this.portals(scene); if (walk && lamps) { for (const l of [...scene.children]) if ((l as THREE.PointLight).isPointLight) scene.remove(l); this.fittings(scene); glow.emissiveIntensity = 3.2 }
     // Rooms are lit by real bounces here, so expose for the window light instead of the flat fill.
     if (walk) { scene.environmentIntensity = lit ? 0 : scene.environmentIntensity * 2.2; r.toneMappingExposure = exp * lerp(2.6, 1.4, this.night()); scene.backgroundIntensity *= lerp(3.6, 1, this.night()); slats.forEach(m => { m.emissiveIntensity = lit ? .55 * (1 - this.night()) : 0 }) }
     // Renders larger than asked and shrinks, for clean edges; exposes itself like a camera set to the room, not the window.
@@ -718,36 +737,41 @@ export class Engine {
     const send = () => { const f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); if (f) sent.push({ f, t: performance.now() }) }
     const settle = async (left: number) => { while (sent.length > left) { const s = sent[0], v = gl.clientWaitSync(s.f, 0, 0); if (v === gl.TIMEOUT_EXPIRED && performance.now() - s.t < 20000) { await nap(2); continue } gl.deleteSync(s.f); sent.shift(); const now = performance.now(); cost = now - Math.max(ended, s.t); ended = now } }
     const rest = async () => { send(); await settle(0); await tick() }
-    const show = async (n: number) => { await dn!.clean(pt.target.texture, n, rest); if (walk) { r.toneMappingExposure = 1; r.toneMappingExposure = clamp(lerp(.34, .27, this.night()) / Math.max(.002, await dn!.meter()), .3, 60) } dn!.draw(null, walk); ox.imageSmoothingQuality = 'high'; ox.globalCompositeOperation = 'source-over'; ox.drawImage(r.domElement, 0, 0, out.width, out.height); if (walk) develop(ox, out.width, out.height, warm); return out.toDataURL('image/jpeg', .95) }
+    const jpeg = () => new Promise<string>((ok, no) => out.toBlob(b => { if (!b) return no(new Error('memory')); const f = new FileReader(); f.onload = () => ok(f.result as string); f.onerror = () => no(f.error); f.readAsDataURL(b) }, 'image/jpeg', .95)), whole = new THREE.Vector3(1, 1, 1)
+    const show = async (n: number, last = false) => {
+      await dn!.clean(pt.target.texture, n, rest); const ev = walk ? clamp(lerp(.34, .27, this.night()) / Math.max(.002, (r.toneMappingExposure = 1, await dn!.meter())), .3, 60) : r.toneMappingExposure
+      await fine!.draw(dn!, { ev, bal: whole, n: last ? 10 : 3, film: walk, warm: walk ? warm : -1 }, rest, () => this.disposed); await rest(); ox.drawImage(r.domElement, 0, 0); if (walk) develop(ox, out.width, out.height); await nap(0); return jpeg()
+    }
     try {
-      const SS = width > 2000 ? 1 : 1.5, w0 = width, h0 = Math.round(width / this.camera.aspect); out.width = w0; out.height = h0; width = Math.round(w0 * SS); const h = Math.round(h0 * SS); if (walk) r.toneMapping = TONE; r.setPixelRatio(1); r.setSize(width, h, false); dn = new Denoiser(r, width, h, scene, this.camera); r.setRenderTarget(null)
-      pt.bounces = walk ? 8 : 4; pt.filterGlossyFactor = .7; pt.tiles.set(6, 6); pt.renderToCanvas = false; pt.minSamples = 0; pt.renderDelay = 0; pt.fadeDuration = 0; pt.rasterizeScene = false; pt.dynamicLowRes = false; pt.textureSize.set(1024, 1024)
+      // Light is followed on a smaller picture and the shapes are drawn sharp at full size, several times faster than following every point.
+      const w = width, h = Math.round(width / this.camera.aspect), few = Math.min(1, Math.sqrt((w > 2000 ? 2.2e6 : w > 1400 ? 1.1e6 : 6e5) / (w * h))); out.width = w; out.height = h; if (walk) r.toneMapping = TONE; r.setPixelRatio(1); r.setSize(w, h, false); pt.renderScale = few; await breath()
+      const cam = this.camera.clone() as THREE.PerspectiveCamera; dn = new Denoiser(r, Math.floor(w * few), Math.floor(h * few), scene, cam, true); fine = new Fine(r, w, h, scene, cam); r.setRenderTarget(null); await breath()
+      pt.bounces = walk ? 8 : 4; pt.filterGlossyFactor = .7; pt.tiles.set(4, 4); pt.renderToCanvas = false; pt.minSamples = 0; pt.renderDelay = 0; pt.fadeDuration = 0; pt.rasterizeScene = false; pt.dynamicLowRes = false; pt.textureSize.set(1024, 1024)
       onProgress(0); await new Promise(q => setTimeout(q, 40)); pt.setBVHWorker(sorter as never); await pt.setSceneAsync(scene, this.camera); await rest(); let shown = 0, took = 0, parts = 0
       while (pt.samples < samples && !stop() && !this.disposed) {
         pt.renderSample(); send(); await settle(2); took += cost; parts++; if (parts % 4 === 0) await tick(); const n = Math.floor(pt.samples + 1e-6)
         if (n > shown) {
           // Pieces are cut to suit this computer: about a thirtieth of a second each. Much smaller ones feel no smoother and take twice as long in all.
-          const each = took / parts, k = each > 45 || each < 18 ? clamp(Math.round(pt.tiles.x * Math.sqrt(clamp(each / 30, .4, 4))), 3, 24) : pt.tiles.x; pt.tiles.set(k, k); took = parts = 0; shown = n; onProgress(n, n < 4 || n % 12 === 0 && n < samples ? await show(n) : undefined)
+          const each = took / parts, k = each > 45 || each < 18 ? clamp(Math.round(pt.tiles.x * Math.sqrt(clamp(each / 30, .4, 4))), 3, 24) : pt.tiles.x; pt.tiles.set(k, k); took = parts = 0; shown = n; onProgress(n, (n === 4 || n === 12 || n === 30) && n < samples ? await show(n) : undefined)
         }
       }
-      await settle(0); return await show(shown)
+      await settle(0); return await show(shown, true)
     } finally {
       for (const s of sent) gl.deleteSync(s.f)
       try { pt.dispose() } catch { /* library frees what it created */ }
-      slats.forEach(m => { m.emissiveIntensity = 0 }); dn?.dispose(); scene.traverse(o => (o as THREE.Mesh).geometry?.dispose()); r.toneMappingExposure = exp; r.toneMapping = TONE; r.setPixelRatio(pr); r.setRenderTarget(null); this.busy = false; this.gain = open; this.resize(); this.light()
+      slats.forEach(m => { m.emissiveIntensity = 0 }); dn?.dispose(); fine?.dispose(); scene.traverse(o => (o as THREE.Mesh).geometry?.dispose()); r.toneMappingExposure = exp; r.toneMapping = TONE; r.setPixelRatio(pr); r.setRenderTarget(null); this.busy = false; this.gain = open; this.resize(); this.light()
     }
   }
 }
 /** The ray tracer turns lacquered paint black, so photos use the same colour as a plain polished surface. */
 const polished = new Map<THREE.Material, THREE.Material>()
 const forPhoto = (m: THREE.Material) => { const p = m as THREE.MeshPhysicalMaterial; if (!p.isMeshPhysicalMaterial || !p.clearcoat) return m; let q = polished.get(m); if (!q) polished.set(m, q = new THREE.MeshStandardMaterial({ color: p.color, map: p.map, roughness: .12, metalness: 0, side: p.side })); return q }
-/** The last touches a real lens and sensor add: a little glow round bright windows and lamps, darker corners and fine grain. */
-function develop(x: CanvasRenderingContext2D, w: number, h: number, warm: number) {
+/** The last touches a real lens and sensor add: a little glow round bright windows and lamps, and darker corners. Grain is added by `Fine`. */
+export function develop(x: CanvasRenderingContext2D, w: number, h: number) {
   const c = document.createElement('canvas'), k = 6; c.width = Math.ceil(w / k); c.height = Math.ceil(h / k); const y = c.getContext('2d')!; y.filter = 'brightness(1.0) contrast(3.2) brightness(.62)'; y.drawImage(x.canvas, 0, 0, c.width, c.height)
   const d = document.createElement('canvas'); d.width = c.width; d.height = c.height; const z = d.getContext('2d')!; z.filter = `blur(${w / k / 55}px)`; z.drawImage(c, 0, 0)
   x.save(); x.globalCompositeOperation = 'screen'; x.globalAlpha = .13; x.drawImage(d, 0, 0, w, h); x.restore()
   x.save(); x.globalCompositeOperation = 'multiply'; const g = x.createRadialGradient(w / 2, h / 2, h * .45, w / 2, h / 2, Math.hypot(w, h) * .56); g.addColorStop(0, '#fff'); g.addColorStop(1, '#d9d6d3'); x.fillStyle = g; x.fillRect(0, 0, w, h); x.restore()
-  const p = x.getImageData(0, 0, w, h), D = p.data; let s = 7; for (let i = 0; i < D.length; i += 4) { s = (s * 16807) % 2147483647; const n = (s / 2147483647 - .5) * 5; D[i] = D[i] * (1 + warm * .02) + n; D[i + 1] += n; D[i + 2] = D[i + 2] * (1 - warm * .045) + n } x.putImageData(p, 0, 0)
 }
 let skyP: Promise<THREE.Texture> | null = null
 export const loadSky = () => skyP ??= new HDRLoader().loadAsync(assetUrl(skyUrl)).then(t => { t.mapping = THREE.EquirectangularReflectionMapping; return t as THREE.Texture })
