@@ -16,6 +16,7 @@ import { DEF } from './catalog'
 import { build, compact, onModelLoaded, rbox, SIM } from './furniture'
 import { assetUrl } from './files'
 import { panes } from './walls'
+import { grains, meter, plainly, room } from './bounce'
 import { Denoiser } from './denoise'
 import { bends, panelAt, gapAt } from './carpentry'
 import { floorMat, glass, glow, ownFloors, wash, onTexture, paint, plain, roleMat, slats } from './materials'
@@ -59,8 +60,8 @@ export class Engine {
     const rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 })
     this.composer = new EffectComposer(r, rt); this.composer.addPass(new RenderPass(this.scene, this.camera))
     this.ao = new GTAOPass(this.scene, this.camera, 4, 4); this.ao.updateGtaoMaterial({ radius: .45, distanceExponent: 1.4, thickness: 1.2, scale: 1.25, samples: 16 }); this.ao.blendIntensity = .95
-    // Corner shading is soft, so half resolution looks the same and costs a quarter as much.
-    const full = this.ao.setSize.bind(this.ao); this.ao.setSize = (w, h) => full(Math.ceil(w / 2), Math.ceil(h / 2))
+    // Corner shading is soft, so on a sharp screen half resolution looks the same and costs a quarter as much.
+    const full = this.ao.setSize.bind(this.ao); this.ao.setSize = (w, h) => { const k = w * h > 2.2e6 || this.quality < 1 ? 2 : 1; full(Math.ceil(w / k), Math.ceil(h / k)) }; this.grain = grains(this.ao.gtaoNoiseTexture)
     this.composer.addPass(this.ao); this.composer.addPass(new OutputPass())
     const L = new HDRLoader(); L.setDataType(THREE.FloatType)
     L.load(assetUrl(skyUrl), t => {
@@ -72,6 +73,7 @@ export class Engine {
       t.mapping = THREE.EquirectangularReflectionMapping; t.needsUpdate = true; this.sky = t; this.env = ev; this.scene.environment = ev; this.light()
     })
     RectAreaLightUniformsLib.init(); for (let i = 0; i < 4; i++) { const l = new THREE.RectAreaLight('#fbfaf6', 0, 1, 1); l.visible = false; this.panes.push(l); s.parent!.add(l) }
+    { const b = this.beam; b.castShadow = true; b.shadow.mapSize.set(1024, 1024); b.shadow.camera.near = .3; b.shadow.bias = -.0006; b.shadow.normalBias = .02; b.visible = false; this.scene.add(b, b.target) }
     onTexture(() => { this.relit = true; this.wake() }); onModelLoaded(m => { for (const [id, e] of this.items) if (DEF[e.it.kind].model === m || SIM[e.it.kind] === m) { this.drop(e.g); this.items.delete(id) } if (this.doc) { this.syncItems(); if (this.only) this.show() } })
     this.sizes = new ResizeObserver(() => this.resize()); this.sizes.observe(el); this.resize(); this.bind(); this.light(); this.loop(0)
   }
@@ -263,19 +265,32 @@ export class Engine {
   }
   // ---------- light
   // ---------- what the room itself does to the light, for the walking view
-  panes: THREE.RectAreaLight[] = []; relit = true; inRoom?: Graph['faces'][number]
+  panes: THREE.RectAreaLight[] = []; relit = true; grain: THREE.Texture[] = []
+  /** Part of the light from the main window, as a lamp that casts shadows. Without it furniture seems to float. */
+  beam = new THREE.SpotLight('#fbfaf6', 0, 0, 1.25, 1, 2); pane?: THREE.RectAreaLight
+  /** How much the eye opens up in this room, and where it is heading. The base is the light outside doors. */
+  gain = 1; goal = 1; base = 1; inRoom?: Graph['faces'][number]
   cube?: { t: THREE.WebGLCubeRenderTarget; c: THREE.CubeCamera; p: THREE.PMREMGenerator; out?: THREE.WebGLRenderTarget }
   /** Daylight enters through this room's own windows and fades with distance; walls, floor and furniture then light and reflect one another. */
   relight() {
-    const walk = this.mode === 'walk'; for (const l of this.panes) l.visible = walk; if (!walk || !this.env || !this.doc) return
+    const walk = this.mode === 'walk'; for (const l of [...this.panes, this.beam]) l.visible = walk; if (!walk) room.on.value = 0; if (!walk || !this.env || !this.doc) return
     const eye = { x: this.pos.x * 100, y: this.pos.z * 100 }, f = this.graph.faces.find(f => inside(eye, f.poly)) ?? this.inRoom; if (!this.relit && f === this.inRoom) return
     this.relit = false; this.inRoom = f; const n = this.night(), W = this.windows(f), mine = W.filter(w => w.same), use = (mine.length ? mine : W.sort((a, b) => a.d - b.d).slice(0, 1)).slice(0, 4)
-    this.panes.forEach((l, i) => { const w = use[i]; l.intensity = w ? (w.same ? 1.6 : .7) * (1 - n) : 0; if (w) { l.position.copy(w.l.position); l.quaternion.copy(w.l.quaternion); l.width = w.l.width; l.height = w.l.height } })
+    this.panes.forEach((l, i) => { const w = use[i]; l.intensity = w ? (w.same ? 2.2 : .7) * (1 - n) : 0; if (w) { l.position.copy(w.l.position); l.quaternion.copy(w.l.quaternion); l.width = w.l.width; l.height = w.l.height } })
+    // A room with a good window of its own is a little warmer and brighter.
+    let sunny = false
+    // Most of the main window's light comes from the lamp that casts shadows.
+    { const at = f ? use.findIndex(w => w.same && w.l.width * w.l.height > .8 && inside({ x: w.l.position.x * 100, y: w.l.position.z * 100 }, f.poly)) : -1, w = this.pane = this.panes[at] as THREE.RectAreaLight | undefined, b = this.beam; sunny = !!w; for (const l of [b, ...this.panes]) l.color.set(w ? '#fff3e2' : '#fbfaf6'); b.intensity = 0; if (w) { const k = .55; b.intensity = w.intensity * k * w.width * w.height; w.intensity *= 1 - k; b.position.copy(w.position); b.target.position.copy(w.position).add(new THREE.Vector3(0, 0, -1).applyQuaternion(w.quaternion)); b.target.updateMatrixWorld() }
+      // A part of the home with no window, or a tiny one, gets its soft light from above, so things still stand on the floor.
+      else if (f) { const o = this.pane = new THREE.RectAreaLight('#fbfaf6', 0, 1.4, 1.4); o.position.set(f.label.x / 100, this.y0 + this.doc.levels[this.level].height / 100 - .12, f.label.y / 100); o.rotation.x = -Math.PI / 2; b.intensity = 5 * (1 - n); b.position.copy(o.position); b.target.position.copy(o.position).y -= 1; b.target.updateMatrixWorld() }
+      this.renderer.shadowMap.needsUpdate = true }
     if (!this.cube) { const t = new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }); this.cube = { t, c: new THREE.CubeCamera(.05, 60, t), p: new THREE.PMREMGenerator(this.renderer) } }
     const { t, c, p } = this.cube, at = f?.label ?? eye, day = lerp(.42, .07, n), hide = [this.outline, this.rulers, this.ground], vis = hide.map(o => o.visible); c.position.set(at.x / 100, this.y0 + 1.35, at.y / 100); hide.forEach(o => { o.visible = false })
     this.scene.environment = this.env; this.scene.environmentIntensity = day
+    const box = f ? extent(f.poly) : null; room.on.value = 0; room.eye.value.copy(c.position); if (box) { const H = this.doc.levels[this.level].height / 100; room.lo.value.set(box.x0 / 100, this.y0, box.y0 / 100); room.hi.value.set(box.x1 / 100, this.y0 + H, box.y1 / 100) }
     // Twice, so light that has already bounced once bounces again.
-    for (let i = 0; i < 2; i++) { c.update(this.renderer, this.scene); const o = p.fromCubemap(t.texture); this.cube.out?.dispose(); this.cube.out = o; this.scene.environment = o.texture; this.scene.environmentIntensity = lerp(1.15, .9, n) }
+    for (let i = 0; i < 2; i++) { room.on.value = i && box ? 1 : 0; c.update(this.renderer, this.scene); const o = p.fromCubemap(t.texture); this.cube.out?.dispose(); this.cube.out = o; this.scene.environment = o.texture; this.scene.environmentIntensity = lerp(.82, .9, n) }
+    room.on.value = box ? 1 : 0; this.goal = clamp(Math.pow(lerp(sunny ? .64 : .52, .3, n) / meter(this.renderer, t), .6), .85, 2.8); this.wake(4)
     hide.forEach((o, i) => { o.visible = vis[i] })
   }
   /** Every window as a panel of light, and whether it belongs to the area being looked at. */
@@ -310,11 +325,13 @@ export class Engine {
     const s = this.sun.shadow.camera; Object.assign(s, { left: -R, right: R, top: R, bottom: -R, near: 1, far: 60 }); s.updateProjectionMatrix()
     const day = clamp(el / 14, 0, 1), n = this.night(), walk = this.mode === 'walk'
     this.sun.color.copy(C('#ff9d5c').lerp(C(walk ? '#ffffff' : '#fff3e4'), clamp(el / 38, 0, 1))); this.sun.intensity = day * (walk ? 5.5 : 3.2)
-    this.scene.environmentIntensity = lerp(walk ? 1.15 : 1.22, walk ? .07 : .15, n); if (!walk && this.env) this.scene.environment = this.env
-    this.renderer.toneMappingExposure = walk ? lerp(1.08, .62, n) : lerp(.84, .98, n)
-    if (walk && this.sky) { this.scene.background = this.sky; this.scene.backgroundIntensity = lerp(1.1, .025, n) } else this.scene.background = C('#efede9').multiplyScalar(1.17).lerp(C('#30343d'), n * .97)
-    this.placeLamps(); this.shadow()
+    this.scene.environmentIntensity = lerp(walk ? .82 : 1.22, walk ? .07 : .15, n); if (!walk && this.env) this.scene.environment = this.env
+    this.base = walk ? lerp(1.08, .62, n) : lerp(.84, .98, n)
+    if (walk && this.sky) this.scene.background = this.sky; else this.scene.background = C('#efede9').multiplyScalar(1.17).lerp(C('#30343d'), n * .97)
+    this.expose(); this.placeLamps(); this.shadow()
   }
+  /** Opens up in a dim room, as eyes do. The view outside brightens less than the room. */
+  expose() { const walk = this.mode === 'walk', g = walk ? this.gain : 1; this.renderer.toneMappingExposure = this.base * g; this.scene.backgroundIntensity = lerp(1.1, .025, this.night()) / Math.pow(g, .6) }
   // ---------- cameras
   frame() {
     const b = this.only ? extent(this.only.poly) : bounds(this.doc.levels[this.level]), cx = (b.x0 + b.x1) / 200, cz = (b.y0 + b.y1) / 200, pts = this.only?.poly ?? this.doc.levels[this.level].walls.flatMap(w => [w.a, w.b]), wide = this.el.clientWidth > 900 && this.roomy ? .62 : .9
@@ -342,7 +359,7 @@ export class Engine {
     this.mode = m; this.keys.clear(); this.orbit.enabled = m === 'orbit'; this.camera.fov = m === 'walk' ? 66 : 38; this.camera.near = m === 'walk' ? .04 : .1; this.camera.updateProjectionMatrix()
     this.path = []; this.showSpot(null); if (m === 'walk') { (document.activeElement as HTMLElement | null)?.blur?.(); this.enter(this.graph.faces.find(f => f.room && f.room.id === this.focusId)) } else this.frame()
     this.show()
-    this.ao.updateGtaoMaterial({ radius: m === 'walk' ? .28 : .45, thickness: m === 'walk' ? .35 : 1.2 }); this.ao.blendIntensity = m === 'walk' ? .75 : .95; this.mark(); this.light()
+    this.ao.updateGtaoMaterial({ radius: m === 'walk' ? .4 : .45, thickness: m === 'walk' ? .6 : 1.2 }); this.ao.blendIntensity = m === 'walk' ? .75 : .95; this.mark(); this.light()
   }
   /** Everything that really stands there, leaving out dividing lines. */
   get solids() { return this.graph.edges.filter(e => !e.wall.open) }
@@ -502,8 +519,9 @@ export class Engine {
     const r = this.renderer, i = this.fine++, w = r.domElement.width, h = r.domElement.height, c = this.camera, s = this.sun, at = s.position.clone(), f = (n: number, b: number) => { let q = 0, k = 1 / b; while (n) { q += (n % b) * k; n = Math.floor(n / b); k /= b } return q }
     if (!this.pile || this.pile.width !== w || this.pile.height !== h) { this.pile?.dispose(); this.pile = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false }) }
     this.quad ??= new FullScreenQuad(new THREE.ShaderMaterial({ transparent: true, depthTest: false, depthWrite: false, uniforms: { t: { value: null }, a: { value: 1 } }, vertexShader: 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}', fragmentShader: 'uniform sampler2D t;uniform float a;varying vec2 u;void main(){gl_FragColor=vec4(texture2D(t,u).rgb,a);}' }))
-    if (i) { c.setViewOffset(w, h, f(i, 2) - .5, f(i, 3) - .5, w, h); const d = s.target.position.clone().sub(at).normalize(), e = new THREE.Vector3(0, 1, 0).cross(d).normalize(), g = d.clone().cross(e), a = i * 2.39996, q = Math.sqrt(i / 24) * .42; s.position.addScaledVector(e, Math.cos(a) * q).addScaledVector(g, Math.sin(a) * q); r.shadowMap.needsUpdate = true }
-    this.composer.renderToScreen = false; this.composer.render(); this.composer.renderToScreen = true; c.clearViewOffset(); s.position.copy(at)
+    if (i) { c.setViewOffset(w, h, f(i, 2) - .5, f(i, 3) - .5, w, h); const d = s.target.position.clone().sub(at).normalize(), e = new THREE.Vector3(0, 1, 0).cross(d).normalize(), g = d.clone().cross(e), a = i * 2.39996, q = Math.sqrt(i / 24) * .42; s.position.addScaledVector(e, Math.cos(a) * q).addScaledVector(g, Math.sin(a) * q); if (this.pane && this.beam.visible) this.beam.position.copy(this.pane.position).add(new THREE.Vector3((f(i, 5) - .5) * this.pane.width * .9, (f(i, 7) - .5) * this.pane.height * .9, 0).applyQuaternion(this.pane.quaternion)); r.shadowMap.needsUpdate = true }
+    const noise = this.ao.gtaoMaterial.uniforms.tNoise; noise.value = this.grain[i % this.grain.length]
+    this.composer.renderToScreen = false; this.composer.render(); this.composer.renderToScreen = true; c.clearViewOffset(); s.position.copy(at); noise.value = this.grain[0]; if (this.pane) this.beam.position.copy(this.pane.position)
     const m = this.quad.material as THREE.ShaderMaterial, auto = r.autoClear; r.autoClear = false; m.uniforms.t.value = this.composer.readBuffer.texture; m.uniforms.a.value = 1 / (i + 1); r.setRenderTarget(this.pile); this.quad.render(r)
     m.uniforms.t.value = this.pile.texture; m.uniforms.a.value = 1; r.setRenderTarget(null); this.quad.render(r); r.autoClear = auto
   }
@@ -511,6 +529,7 @@ export class Engine {
     if (this.disposed) return; this.raf = requestAnimationFrame(this.loop); const dt = Math.min(.05, (t - this.last) / 1000); this.last = t
     if (this.busy || !this.doc) return
     if (this.mode === 'walk') this.step(dt); else { this.turn(dt); this.orbit.update() }
+    if (this.mode === 'walk' && Math.abs(this.goal - this.gain) > .01) { this.gain = lerp(this.goal, this.gain, Math.exp(-dt * 7)); this.expose(); this.wake() }
     if (this.dirty > 0) { this.dirty--; this.ceilings.visible = this.mode === 'walk'; this.ground.visible = this.mode === 'orbit'; this.ground.position.y = -.13; for (const e of this.items.values()) if (['ceiling', 'fan', 'barlight'].includes(e.it.kind)) e.g.visible = this.mode === 'walk' || e.it.id === this.sel && this.has(e); this.cut(); this.pace(t); if (this.shade && (this.drawn++ % 3 === 0 || this.dirty < 2)) { this.renderer.shadowMap.needsUpdate = true; this.shade = false } this.relight(); this.composer.render(); this.still = 0; if (this.fine) { this.fine = 0; this.shade = true } }
     else if (this.quality < 1) { if (++this.still > 12) { this.quality = 1; this.slow = 0; this.weak = true; this.resize() } } // sharp again once you stop
     else if (++this.still > 5 && this.fine < (this.weak ? 10 : 24)) this.refine()
@@ -680,12 +699,13 @@ export class Engine {
   /** A quick picture in the shape the photo will have. */
   preview(aspect: number) {
     const r = this.renderer, w = 960, h = Math.round(w / aspect); if (this.mode === 'walk') this.step(0); this.camera.aspect = aspect; this.camera.updateProjectionMatrix(); r.setPixelRatio(1); r.setSize(w, h, false); this.composer.setPixelRatio(1); this.composer.setSize(w, h)
-    this.relit = true; this.relight(); r.shadowMap.needsUpdate = true; this.outline.visible = false; this.composer.render(); const u = r.domElement.toDataURL('image/jpeg', .9); this.outline.visible = true; this.resize(); return u
+    this.relit = true; this.relight(); this.gain = this.goal; this.expose(); r.shadowMap.needsUpdate = true; this.outline.visible = false; this.composer.render(); const u = r.domElement.toDataURL('image/jpeg', .9); this.outline.visible = true; this.resize(); return u
   }
   /** Ray-traced still: simulates bounced light, refining until `samples`. */
   async photo(width: number, samples: number, onProgress: (n: number, url?: string) => void, stop: () => boolean, lamps = true, aspect?: number, warm = .3) {
     const [{ WebGLPathTracer }, { sorter }] = await Promise.all([import('three-gpu-pathtracer'), import('./sort')])
     if (this.mode === 'walk') this.step(0); if (aspect) { this.camera.aspect = aspect; this.camera.updateProjectionMatrix() } this.camera.updateMatrixWorld()
+    const open = this.gain; this.gain = 1; this.expose()
     const r = this.renderer, pr = r.getPixelRatio(), exp = r.toneMappingExposure, walk = this.mode === 'walk', scene = this.flatten(), pt = new WebGLPathTracer(r); this.busy = true
     let dn: Denoiser | null = null; const lit = walk && this.portals(scene); if (walk && lamps) { for (const l of [...scene.children]) if ((l as THREE.PointLight).isPointLight) scene.remove(l); this.fittings(scene); glow.emissiveIntensity = 3.2 }
     // Rooms are lit by real bounces here, so expose for the window light instead of the flat fill.
@@ -714,7 +734,7 @@ export class Engine {
     } finally {
       for (const s of sent) gl.deleteSync(s.f)
       try { pt.dispose() } catch { /* library frees what it created */ }
-      slats.forEach(m => { m.emissiveIntensity = 0 }); dn?.dispose(); scene.traverse(o => (o as THREE.Mesh).geometry?.dispose()); r.toneMappingExposure = exp; r.toneMapping = TONE; r.setPixelRatio(pr); r.setRenderTarget(null); this.busy = false; this.resize(); this.light()
+      slats.forEach(m => { m.emissiveIntensity = 0 }); dn?.dispose(); scene.traverse(o => (o as THREE.Mesh).geometry?.dispose()); r.toneMappingExposure = exp; r.toneMapping = TONE; r.setPixelRatio(pr); r.setRenderTarget(null); this.busy = false; this.gain = open; this.resize(); this.light()
     }
   }
 }
@@ -741,5 +761,5 @@ export function thumbnail(it: Item, pal: Doc['style'], sky: THREE.Texture, w = 2
   // Studio light: one big soft lamp from the front left, a little fill, and a real shadow on the floor.
   const l = new THREE.DirectionalLight('#fffaf3', 2.1), q = l.shadow.camera, k = R * 1.7; l.position.set(c.x - R * 1.2, c.y + R * 4, c.z + R * 1.6); l.target.position.copy(c); l.castShadow = true; l.shadow.mapSize.set(1024, 1024); l.shadow.radius = 6; l.shadow.normalBias = R * .012; q.left = q.bottom = -k; q.right = q.top = k; q.near = .01; q.far = R * 9; q.updateProjectionMatrix(); s.add(l, l.target)
   const hangs = DEF[it.kind]?.mount || DEF[it.kind]?.lamp === 1, floor = new THREE.Mesh(new THREE.PlaneGeometry(R * 12, R * 12), new THREE.ShadowMaterial({ opacity: .18 })); floor.rotation.x = -Math.PI / 2; floor.position.y = b.min.y - .001; floor.receiveShadow = true; if (!hangs) s.add(floor)
-  cam.position.set(c.x + D * .42, c.y + D * (it.h < 5 ? .7 : .3), c.z + D * .85); cam.lookAt(c); r.render(s, cam); l.dispose(); floor.geometry.dispose(); floor.material.dispose(); return r.domElement.toDataURL('image/webp', .88)
+  cam.position.set(c.x + D * .42, c.y + D * (it.h < 5 ? .7 : .3), c.z + D * .85); cam.lookAt(c); plainly(() => r.render(s, cam)); l.dispose(); floor.geometry.dispose(); floor.material.dispose(); return r.domElement.toDataURL('image/webp', .88)
 }
