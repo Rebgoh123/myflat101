@@ -39,7 +39,7 @@ export function compact(root: THREE.Group) {
   return root
 }
 /** Simulated bedding used by each bed. */
-export const SIM: Record<string, string> = { bedK: 'bedK', bedQ: 'bedQ', bedS: 'bedS', bedU: 'bedQ' }
+export const SIM: Record<string, string> = { bedK: 'bedK', bedQ: 'bedQ', bedS: 'bedS', bedU: 'bedQ', bedT: 'bedQ', bedP: 'bedQ' }
 /** Shapes are kept for reuse. Beyond about 150 MB the ones unused for longest go, so dragging a size cannot fill the memory. */
 const weigh = (g: THREE.BufferGeometry) => Object.values(g.attributes).reduce((n, a) => n + (a.array?.byteLength ?? 0), g.index?.array.byteLength ?? 0)
 const geo = new class extends Map<string, THREE.BufferGeometry> { sum = 0
@@ -146,6 +146,12 @@ function span(m: THREE.Mesh) {
   for (let i = 0; i < (ix?.count ?? p.count); i += 3) { const q = [0, 1, 2].map(j => ix ? ix.getX(i + j) : i + j); q.forEach((n, j) => A[j].fromBufferAttribute(p, n).applyMatrix4(m.matrixWorld)); a3 += A[1].clone().sub(A[0]).cross(A[2].clone().sub(A[0])).length(); a2 += Math.abs((u.getX(q[1]) - u.getX(q[0])) * (u.getY(q[2]) - u.getY(q[0])) - (u.getX(q[2]) - u.getX(q[0])) * (u.getY(q[1]) - u.getY(q[0]))) }
   k = Math.sqrt(a3 / Math.max(a2, 1e-6)); spans.set(m.geometry, k); return k
 }
+/** The same shape as in a mirror, made once. */
+const flips = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>()
+function flipped(g: THREE.BufferGeometry) {
+  let f = flips.get(g); if (f) return f; f = g.clone(); for (const k of ['position', 'normal']) { const a = f.attributes[k]; for (let i = 0; i < a.count; i++) a.setX(i, -a.getX(i)) }
+  const x = f.index!; for (let i = 0; i < x.count; i += 3) { const t = x.getX(i); x.setX(i, x.getX(i + 1)); x.setX(i + 1, t) } f.computeBoundingBox(); f.computeBoundingSphere(); flips.set(g, f); return f
+}
 /** Gives the parts of a scanned piece their chosen colours. */
 function recolour(root: THREE.Object3D, it: Item, model: string) {
   const P = PARTS3D[model]; if (!P || !it.color && !it.color2 && !it.fabric) return; root.updateMatrixWorld(true)
@@ -186,9 +192,18 @@ export function build(it: Item, pal: Palette, clip?: Pt[]): THREE.Group {
     if (!src) { loadModel(def.model); return G }
     const c = src.clone(); if (def.mine) { c.traverse(o => { const m = o as THREE.Mesh, one = m.name === 'main', f = one ? it.fabric ?? def.finish : m.name === 'second' ? def.finish2 : undefined; if (!m.isMesh || !f) return; const col = (one ? it.color ?? def.own : it.color2 ?? def.own2) ?? '#a8a8a8'; if (m.geometry.attributes.uv1) { let g = onCloth.get(m.geometry); if (!g) { g = m.geometry.clone(); g.setAttribute('uv', m.geometry.attributes.uv1); onCloth.set(m.geometry, g) } m.geometry = g } m.material = f === 'metal' ? plain(col, .32, .9) : woven(f, col, one ? it.fleck : undefined) }) } else if (def.own) c.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.material = m.name === 'main' ? woven(it.fabric ?? 'boucle', it.color ?? def.own!, it.fleck, { bump: 1.15 }) : roleMat('wood', it.color2 ?? '#6e3a26') })
     recolour(c, it, def.model)
+    if (it.kind === 'tablelampC') c.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && (m.material as THREE.Material).name === 'shade') m.material = glow })
+    if (it.kind === 'sofaC' && it.side === 'left') { c.updateMatrixWorld(true); c.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry = flipped(m.geometry) }) }
     c.rotation.y = ((def.turn ?? 0) * Math.PI) / 180; c.updateMatrixWorld(true)
     const bb = new THREE.Box3().setFromObject(c), s = bb.getSize(new THREE.Vector3()), m = bb.getCenter(new THREE.Vector3())
     const o = new THREE.Group(); c.position.set(-m.x, -bb.min.y, -m.z); o.add(c); o.scale.set(W / s.x, H / s.y, D / s.z); G.add(o)
+    // The real beds come with a bare mattress, so they are made up with the same loose bedding as the others. One has pillows already.
+    if (it.kind === 'bedT' || it.kind === 'bedP') {
+      const set = loaded.get('bedQ'), up = it.kind === 'bedT'; if (!set) { loadModel('bedQ'); return G }
+      const c = set.clone(true), two = { side: THREE.DoubleSide }, sheet = surface('linen', '#f3f1ec', { bump: .4 }), M: [string, THREE.Material][] = [['Duvet', surface('linen', it.color ?? '#ece7dd', { ...two, bump: .5 })], ['Throw', surface('wool', it.color2 ?? pal.accent, two)], ['Cushion', surface('wool', it.color2 ?? pal.accent)], ...(up ? [] : [['Pillow_a', sheet], ['Pillow_b', surface('linen', pal.fabric, { bump: .5 })]] as [string, THREE.Material][])], off: THREE.Object3D[] = []
+      c.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; const k = M.find(k => (m.name + ' ' + (m.parent?.name ?? '')).includes(k[0])); if (!k) { off.push(m); return } m.material = k[1]; m.castShadow = m.receiveShadow = true }); for (const o of off) o.removeFromParent()
+      const q = new THREE.Group(); c.position.set(0, up ? .018 : .004, up ? .005 : .025); q.add(c); q.scale.set(W / (def.w / 100), H / (def.h / 100), D / (def.d / 100)); G.add(q)
+    }
     return G
   }
   /** Joinery: carcass with shadow-gap doors or drawers and slim pulls. */

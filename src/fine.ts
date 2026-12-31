@@ -27,9 +27,9 @@ export class Fine {
       fragmentShader: `varying vec2 vUv; uniform sampler2D li, lp, ln, hp, hn, ha; uniform vec2 size, off; uniform float ev, part, film; uniform vec3 bal; float lum(vec3 c){ return dot(c, vec3(.3,.59,.11)); } ${FILM}
       vec3 tone(vec3 c){ float x = min(c.r, min(c.g, c.b)); c -= x < .08 ? x - 6.25*x*x : .04; float p = max(c.r, max(c.g, c.b)); if (p < .76) return c; float d = .24, q = 1. - d*d/(p + d - .76); c *= q/p; return mix(c, vec3(q), 1. - 1./(.15*(p - q) + 1.)); }
       void main(){ vec4 P = texture2D(hp, vUv); vec3 N = texture2D(hn, vUv).xyz, s = vec3(0.); vec2 f = (vUv + off)*size - .5, b = floor(f); float t = 0.;
-        // Light comes from the nearest small-picture points on the same surface, so nothing leaks over an edge.
+        // Light comes from the nearest small-picture points on the same surface, so nothing leaks over an edge. In a seam or a tight fold there may be none; then the closest point in the room will do.
         for (int i = -1; i <= 2; i++) for (int j = -1; j <= 2; j++) { vec2 p = b + vec2(float(i), float(j)), d = f - p, q = clamp((p + .5)/size, vec2(0.), vec2(1.)); vec4 Q = texture2D(lp, q), L = texture2D(li, q); float w = exp(-dot(d, d)*1.1)*max(L.a, .02);
-          float same = abs(Q.a - P.a) < .2 ? 1. : 0.; if (same > .5 && P.a > .2) same = exp(-abs(dot(N, Q.xyz - P.xyz))/.02)*exp(-distance(Q.xyz, P.xyz)/.4)*pow(max(dot(N, texture2D(ln, q).xyz), 0.), 12.); w *= same + 1e-5; s += min(L.rgb, vec3(500.))*w; t += w; }
+          float near = 0., same = abs(Q.a - P.a) < .2 ? 1. : 0.; if (same > .5 && P.a > .2) near = 2e-3*exp(-distance(Q.xyz, P.xyz)/.05)*(.1 + max(dot(N, texture2D(ln, q).xyz), 0.)); if (same > .5 && P.a > .2) same = exp(-abs(dot(N, Q.xyz - P.xyz))/.02)*exp(-distance(Q.xyz, P.xyz)/.4)*pow(max(dot(N, texture2D(ln, q).xyz), 0.), 12.); w *= same + near + 1e-6; s += min(L.rgb, vec3(500.))*w; t += w; }
         vec3 c = s/max(t, 1e-9); if (P.a > .75) c *= max(texture2D(ha, vUv).rgb, vec3(.02)); gl_FragColor = vec4(clamp(film > .5 ? develop(max(c, 0.)*bal) : tone(max(c, 0.)*bal*ev), 0., 1.)*part, part); }` })
     this.last = new THREE.ShaderMaterial({ vertexShader: vs, depthTest: false, depthWrite: false, toneMapped: false, uniforms: u('img', 'warm'), fragmentShader: `varying vec2 vUv; uniform sampler2D img; uniform float warm; float rnd(vec2 p){ vec3 q = fract(vec3(p.xyx)*.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y)*q.z); }
       // Fine grain and a touch of warmth, as a sensor adds.
@@ -52,8 +52,10 @@ export class Fine {
         // A 4K picture goes in strips, so the screen is never kept waiting.
         for (let k = 0; k < strips; k++) { const y0 = Math.floor(h * k / strips); this.sum.scissorTest = true; this.sum.scissor.set(0, y0, w, Math.floor(h * (k + 1) / strips) - y0); q(this.mix, this.sum); await rest(); if (gone()) return false }
       }
-      this.last.uniforms.img.value = this.sum.texture; this.last.uniforms.warm.value = warm; q(this.last, null); return true
+      this.last.uniforms.img.value = this.sum.texture; this.last.uniforms.warm.value = warm; this.onto(); return true
     } finally { r.autoClear = auto; r.toneMapping = tm; r.setRenderTarget(null) }
   }
+  /** Puts the finished picture on the page's surface. A browser may wipe that surface at any pause, so whoever copies it calls this right before. */
+  onto() { const { r } = this, auto = r.autoClear, tm = r.toneMapping; r.autoClear = false; r.toneMapping = THREE.NoToneMapping; this.quad.material = this.last; r.setRenderTarget(null); this.quad.render(r); r.autoClear = auto; r.toneMapping = tm }
   dispose() { for (const t of [this.geo, this.alb, this.sum]) t.dispose(); for (const m of [...this.mats, this.mix, this.last]) m.dispose(); this.quad.dispose() }
 }

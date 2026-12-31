@@ -13,6 +13,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import skyUrl from './assets/sky.hdr?url'
 import { analyse, bounds, clamp, clearSides, clipped, dist, dropAt, extent, inset, lowered, mainArea, metres, roomSize, faceAt, inside, project, signedArea, roomFloor, roomPalette, type Doc, type Graph, type Item, type Level, type Opening, type Pt } from './model'
 import { DEF } from './catalog'
+import { quickShade } from './shade'
 import { build, compact, onModelLoaded, rbox, SIM } from './furniture'
 import { assetUrl } from './files'
 import { panes } from './walls'
@@ -321,7 +322,7 @@ export class Engine {
   placeLamps() {
     const l = [...this.items.values()].filter(e => DEF[e.it.kind].lamp && e.level === this.level).sort((a, b) => DEF[b.it.kind].lamp! - DEF[a.it.kind].lamp!)
     const on = this.night()
-    this.lamps.forEach((p, i) => { const e = l[i]; if (!e) { p.intensity = 0; return } const k = e.it.kind; p.position.copy(e.g.position); p.position.y += k === 'ceiling' ? -.18 : k === 'fan' || k === 'barlight' ? -.06 : k === 'pendant' ? .15 : k === 'floorlamp' ? e.it.h / 100 - .12 : k === 'floorlampT' ? e.it.h / 100 - .3 : .3; p.intensity = on * DEF[k].lamp! * 7 })
+    this.lamps.forEach((p, i) => { const e = l[i]; if (!e) { p.intensity = 0; return } const k = e.it.kind; p.position.copy(e.g.position); p.position.y += k === 'ceiling' ? -.18 : k === 'fan' || k === 'barlight' ? -.06 : k === 'pendant' || k === 'pendantD' ? .15 : k === 'floorlamp' ? e.it.h / 100 - .12 : k === 'floorlampT' ? e.it.h / 100 - .3 : .3; p.intensity = on * DEF[k].lamp! * 7 })
     // Hidden ceiling lights share whatever lamps are left over.
     let k = l.length; if (this.doc) for (const f of this.graph.faces) { const z = k < this.lamps.length && lowered(this.graph, f, this.doc.levels[this.level].height); if (!z || !z.lights.length) continue; const p = this.lamps[k++], q = z.areas[0].hole ? f.label : { x: (z.lights[0].a.x + z.lights[0].b.x) / 2 - z.lights[0].n.x * 30, y: (z.lights[0].a.y + z.lights[0].b.y) / 2 - z.lights[0].n.y * 30 }; p.position.set(q.x / 100, this.y0 + this.doc.levels[this.level].height / 100 - .35, q.y / 100); p.intensity = on * 5 }
     ;(wash() as THREE.MeshBasicMaterial).opacity = lerp(.16, .95, on)
@@ -637,10 +638,10 @@ export class Engine {
       if (i.kind === 'ceiling') scene.add(panel(x, y - .02, z, .4, .4, 4.2)); else if (i.kind === 'fan') scene.add(panel(x, y - .03, z, .2, .2, 3.4))
       else if (i.kind === 'barlight') { const l = panel(x, y - .004, z, i.w / 100, .03, 3); l.rotateZ((-i.rot * Math.PI) / 180); scene.add(l) }
       else if (i.kind === 'bells') { const n = Math.max(1, Math.round(i.w / 32)), a = i.rot * Math.PI / 180; for (let k = 0; k < n; k++) { const u = (k - (n - 1) / 2) * Math.min(.3, (i.w / 100 - .12) / Math.max(1, n - 1)); scene.add(panel(x + Math.cos(a) * u, y + .03, z + Math.sin(a) * u, .13, .13, 1.1)) } }
-      else if (i.kind === 'pendant') scene.add(panel(x, y - .02, z, .24, .24, 2.6))
+      else if (i.kind === 'pendant' || i.kind === 'pendantD') scene.add(panel(x, y - .02, z, .24, .24, 2.6))
       else if (i.kind === 'floorlamp') { const q = y + h - .27; scene.add(panel(x, q - .01, z, .3, .3, .8), panel(x, q + .27, z, .24, .24, 1.1, true)) }
       else if (i.kind === 'floorlampT') { const a = i.rot * Math.PI / 180, W = i.w / 35, D = i.d / 25, T = i.h / 167; for (const [u, v, q] of [[.14, .06, 1.52], [-.14, .05, 1.19]]) scene.add(panel(x + Math.cos(a) * u * W - Math.sin(a) * v * D, y + q * T, z + Math.sin(a) * u * W + Math.cos(a) * v * D, .1, .1, .8)) }
-      else if (i.kind === 'tablelamp') scene.add(panel(x, y + h * .5, z, .2, .2, .45), panel(x, y + h, z, .16, .16, .5, true)) }
+      else if (i.kind === 'tablelamp' || i.kind === 'tablelampC') scene.add(panel(x, y + h * .5, z, .2, .2, .45), panel(x, y + h, z, .16, .16, .5, true)) }
     // Hidden strips shine up from behind the edge of a lowered ceiling.
     const H = this.doc.levels[this.level].height; for (const f of this.graph.faces) { const s = Math.hypot(f.label.x / 100 - c.x, f.label.y / 100 - c.z) < 9 && lowered(this.graph, f, H); if (s) for (const e of s.lights) { const w = dist(e.a, e.b) / 100 - .04; if (w < .2) continue; const l = new THREE.RectAreaLight('#ffdcae', 1.5 * w / (w * .04), w, .04), u = new THREE.Vector3(e.b.x - e.a.x, 0, e.b.y - e.a.y).normalize(), d = new THREE.Vector3(0, -1, 0); l.position.set((e.a.x + e.b.x) / 200 + e.n.x * .04, this.y0 + (H - s.drop) / 100 + .035, (e.a.y + e.b.y) / 200 + e.n.y * .04); l.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(u, d.clone().cross(u), d)); scene.add(l) } }
   }
@@ -720,12 +721,37 @@ export class Engine {
     const r = this.renderer, w = 960, h = Math.round(w / aspect); if (this.mode === 'walk') this.step(0); this.camera.aspect = aspect; this.camera.updateProjectionMatrix(); r.setPixelRatio(1); r.setSize(w, h, false); this.composer.setPixelRatio(1); this.composer.setSize(w, h)
     this.relit = true; this.relight(); this.gain = this.goal; this.expose(); r.shadowMap.needsUpdate = true; this.outline.visible = false; this.composer.render(); const u = r.domElement.toDataURL('image/jpeg', .9); this.outline.visible = true; this.resize(); return u
   }
+  /**
+   * Furniture that can make no difference to a photo taken from here: it stands in another room, and nothing in that room is in view.
+   * Every piece is drawn in a colour of its own, and the colours that turn up are the pieces in view. Following light round the rest would only take time.
+   */
+  unseen() {
+    const L = this.doc.levels[this.level], c = this.camera.position, here = faceAt(this.graph, { x: c.x * 100, y: c.z * 100 }), all = [...this.items.values()].filter(e => e.g.visible); if (!here || all.length > 60000) return []
+    // Rooms that run into each other without a wall count as one.
+    const keep = new Set([here]), joins = L.walls.filter(w => w.open).map(w => { const n = dist(w.a, w.b) || 1, x = (w.a.x + w.b.x) / 2, y = (w.a.y + w.b.y) / 2, u = -(w.b.y - w.a.y) / n * 12, v = (w.b.x - w.a.x) / n * 12; return [faceAt(this.graph, { x: x + u, y: y + v }), faceAt(this.graph, { x: x - u, y: y - v })] as const })
+    const spread = () => { for (let n = 0; n < joins.length; n++) for (const [p, q] of joins) if (p && q && (keep.has(p) || keep.has(q))) { keep.add(p); keep.add(q) } }
+    const w = 1200, h = Math.round(w / this.camera.aspect), rt = new THREE.WebGLRenderTarget(w, h), r = this.renderer, px = new Uint8Array(w * h * 4), wall = new THREE.MeshBasicMaterial({ color: 0, side: THREE.DoubleSide }), own = new Map(all.map((e, i) => [e.g as THREE.Object3D, new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB((i + 1 & 255) / 255, (i + 1 >> 8) / 255, 0, THREE.LinearSRGBColorSpace), side: THREE.DoubleSide })]))
+    const back: [THREE.Mesh, THREE.Mesh['material']][] = [], hid: THREE.Object3D[] = [], glass: THREE.Object3D[] = [], hide = (o: THREE.Object3D) => { o.visible = false; hid.push(o) }, seen = new Set<number>()
+    const paint = (o: THREE.Object3D, m: THREE.Material) => {
+      if (!o.visible) return; m = own.get(o) ?? m; const k = o as THREE.Mesh
+      if (k.isMesh) { const clear = (Array.isArray(k.material) ? k.material : [k.material]).some(q => q.transparent || q.alphaTest > 0); back.push([k, k.material]); k.material = m; if (clear) { hide(k); if (m !== wall) glass.push(k); return } } else if ((o as THREE.Line).isLine || (o as THREE.Sprite).isSprite) return hide(o)
+      for (const q of o.children) paint(q, m)
+    }
+    const bg = this.scene.background, env = this.scene.environment, sh = r.shadowMap.enabled, old = r.getClearColor(new THREE.Color()), al = r.getClearAlpha()
+    const look = () => { r.setRenderTarget(rt); r.clear(); r.render(this.scene, this.camera); r.readRenderTargetPixels(rt, 0, 0, w, h, px); for (let i = 0; i < px.length; i += 4) if (px[i] || px[i + 1]) seen.add(px[i] + px[i + 1] * 256 - 1) }
+    try {
+      this.scene.background = null; this.scene.environment = null; r.shadowMap.enabled = false; r.setClearColor(0, 0); paint(this.scene, wall)
+      look(); if (glass.length) { for (const g of glass) g.visible = true; look() } // what stands behind glass, then the glass itself
+    } finally { for (const [m, q] of back) m.material = q; for (const q of hid) q.visible = true; this.scene.background = bg; this.scene.environment = env; r.shadowMap.enabled = sh; r.setRenderTarget(null); r.setClearColor(old, al); rt.dispose(); wall.dispose(); own.forEach(m => m.dispose()) }
+    spread(); const room = (e: { it: Item }) => faceAt(this.graph, e.it); for (const i of seen) { const f = all[i] && room(all[i]); if (f) keep.add(f) } spread()
+    return all.filter((e, i) => { const f = room(e); return !seen.has(i) && e.level === this.level && f && !keep.has(f) })
+  }
   /** Ray-traced still: simulates bounced light, refining until `samples`. */
   async photo(width: number, samples: number, onProgress: (n: number, url?: string) => void, stop: () => boolean, lamps = true, aspect?: number, warm = .3) {
     const [{ WebGLPathTracer }, { sorter }] = await Promise.all([import('three-gpu-pathtracer'), import('./sort')])
     if (this.mode === 'walk') this.step(0); if (aspect) { this.camera.aspect = aspect; this.camera.updateProjectionMatrix() } this.camera.updateMatrixWorld()
     const open = this.gain; this.gain = 1; this.expose()
-    const r = this.renderer, pr = r.getPixelRatio(), exp = r.toneMappingExposure, walk = this.mode === 'walk', breath = () => new Promise<void>(q => setTimeout(q, 30)); this.busy = true; await breath(); const scene = this.flatten(), pt = new WebGLPathTracer(r)
+    const r = this.renderer, pr = r.getPixelRatio(), exp = r.toneMappingExposure, walk = this.mode === 'walk', breath = () => new Promise<void>(q => setTimeout(q, 30)); this.busy = true; await breath(); const skip = walk ? this.unseen() : []; for (const e of skip) e.g.visible = false; let scene: THREE.Scene; try { scene = this.flatten() } finally { for (const e of skip) e.g.visible = true } const pt = new WebGLPathTracer(r); quickShade(pt)
     let dn: Denoiser | null = null, fine: Fine | null = null; await breath(); const lit = walk && this.portals(scene); if (walk && lamps) { for (const l of [...scene.children]) if ((l as THREE.PointLight).isPointLight) scene.remove(l); this.fittings(scene); glow.emissiveIntensity = 3.2 }
     // Rooms are lit by real bounces here, so expose for the window light instead of the flat fill.
     if (walk) { scene.environmentIntensity = lit ? 0 : scene.environmentIntensity * 2.2; r.toneMappingExposure = exp * lerp(2.6, 1.4, this.night()); scene.backgroundIntensity *= lerp(3.6, 1, this.night()); slats.forEach(m => { m.emissiveIntensity = lit ? .55 * (1 - this.night()) : 0 }) }
@@ -740,7 +766,7 @@ export class Engine {
     const jpeg = () => new Promise<string>((ok, no) => out.toBlob(b => { if (!b) return no(new Error('memory')); const f = new FileReader(); f.onload = () => ok(f.result as string); f.onerror = () => no(f.error); f.readAsDataURL(b) }, 'image/jpeg', .95)), whole = new THREE.Vector3(1, 1, 1)
     const show = async (n: number, last = false) => {
       await dn!.clean(pt.target.texture, n, rest); const ev = walk ? clamp(lerp(.34, .27, this.night()) / Math.max(.002, (r.toneMappingExposure = 1, await dn!.meter())), .3, 60) : r.toneMappingExposure
-      await fine!.draw(dn!, { ev, bal: whole, n: last ? 10 : 3, film: walk, warm: walk ? warm : -1 }, rest, () => this.disposed); await rest(); ox.drawImage(r.domElement, 0, 0); if (walk) develop(ox, out.width, out.height); await nap(0); return jpeg()
+      await fine!.draw(dn!, { ev, bal: whole, n: last ? 10 : 3, film: walk, warm: walk ? warm : -1 }, rest, () => this.disposed); await rest(); fine!.onto(); ox.drawImage(r.domElement, 0, 0); if (walk) develop(ox, out.width, out.height); await nap(0); return jpeg()
     }
     try {
       // Light is followed on a smaller picture and the shapes are drawn sharp at full size, several times faster than following every point.

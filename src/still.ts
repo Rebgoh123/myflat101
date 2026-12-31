@@ -5,6 +5,7 @@ import { Fine } from './fine'
 import { glow, slats } from './materials'
 import { develop, TONE } from './engine'
 import { clamp } from './model'
+import { quickShade } from './shade'
 
 const lerp = THREE.MathUtils.lerp, nap = (ms: number) => new Promise<void>(q => setTimeout(q, ms)), clones = new Map<THREE.Material, THREE.MeshStandardMaterial>()
 /** Nobody is looking at the room: the tab is hidden or a window such as Take a photo is open over it. */
@@ -39,10 +40,12 @@ export class Still {
       }
       this.mark('copied'); const s = this.scene!; for (const o of [...s.children]) if ((o as THREE.RectAreaLight).isRectAreaLight) s.remove(o)
       const lit = this.step(() => { const l = e.portals(s); e.fittings(s); return l }, 'lights'); s.environmentIntensity = lit ? 0 : lerp(2.75, .15, 1 - day); s.backgroundIntensity = lerp(1.1, .025, 1 - day) * lerp(1, 3.6, day)
-      const pt = this.pt ??= new WebGLPathTracer(r); pt.bounces = 6; pt.filterGlossyFactor = .7; pt.renderToCanvas = false; pt.minSamples = 0; pt.renderDelay = 0; pt.fadeDuration = 0; pt.rasterizeScene = false; pt.dynamicLowRes = false; pt.textureSize.set(1024, 1024); pt.tiles.set(3, 3); pt.renderScale = Math.min(1, Math.sqrt(LIGHT / (w * h)))
+      if (!this.pt) quickShade(this.pt = new WebGLPathTracer(r)); const pt = this.pt; pt.bounces = 6; pt.filterGlossyFactor = .7; pt.renderToCanvas = false; pt.minSamples = 0; pt.renderDelay = 0; pt.fadeDuration = 0; pt.rasterizeScene = false; pt.dynamicLowRes = false; pt.textureSize.set(1024, 1024); pt.tiles.set(3, 3); pt.renderScale = Math.min(1, Math.sqrt(LIGHT / (w * h)))
       // Surface pictures go to the graphics chip one at a time, with a breath in between, while the shapes are sorted in the background.
       const load = async () => { const T = new Set<THREE.Texture>(); s.traverse(o => { const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m) for (const t of [m.map, m.normalMap, m.roughnessMap, m.metalnessMap, m.emissiveMap]) if (t?.image) T.add(t) }); for (const t of T) { if (gone()) return; this.step(() => r.initTexture(t), 'picture'); await nap(8) } }
-      if (fresh) { pt.setBVHWorker(sorter); const t = performance.now(); await Promise.all([pt.setSceneAsync(s, cam), load()]); this.log.push(['setScene (waits)', Math.round(performance.now() - t)]); this.made = e.version; if (gone()) return } else this.step(() => { pt.setCamera(cam); pt.updateLights(); pt.updateEnvironment(); pt.reset() }, 'reset')
+      // Handing the home to the graphics chip takes a moment in one go. If a window has opened over the room meanwhile, that waits until it closes.
+      const calm = { generate: async (...a: Parameters<typeof sorter.generate>) => { const b = await sorter.generate(...a); while (away() && !e.disposed) await nap(200); return b } }
+      if (fresh) { pt.setBVHWorker(calm); const t = performance.now(); await Promise.all([pt.setSceneAsync(s, cam), load()]); this.log.push(['setScene (waits)', Math.round(performance.now() - t)]); this.made = e.version; if (gone()) return } else this.step(() => { pt.setCamera(cam); pt.updateLights(); pt.updateEnvironment(); pt.reset() }, 'reset')
       this.mark('sorted'); this.dn?.dispose(); this.fine?.dispose(); const dn = this.dn = this.step(() => new Denoiser(r, Math.floor(pt.renderScale * w), Math.floor(pt.renderScale * h), s, cam, true), 'denoiser'), fine = this.fine = new Fine(r, w, h, s, cam); r.setRenderTarget(null)
       // Small pieces, one waiting at most, so the first step away is never held up.
       const gl = r.getContext() as WebGL2RenderingContext, rest = async () => { const f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)!; gl.flush(); const t = performance.now(); while (gl.clientWaitSync(f, 0, 0) === gl.TIMEOUT_EXPIRED && performance.now() - t < 8000) await nap(1); gl.deleteSync(f) }

@@ -10,8 +10,8 @@ type Shape = Pick<Item, 'kind' | 'w' | 'd'> & Partial<Item>
 
 /** The floor a piece really covers. A corner sofa leaves its inner corner free. */
 export function covers(i: Shape): [number, number, number, number][] {
-  const X = i.w / 2, Y = i.d / 2; if (i.kind !== 'sofaL') return [[-X, -Y, X, Y]]
-  const b = i.corner ? Math.min(98, i.d * .48, i.w * .48) : Math.min(95, i.d * .58), c = i.corner ? b : (i.w - 30) / 3 + 15, l = i.side === 'left'
+  const X = i.w / 2, Y = i.d / 2, real = i.kind === 'sofaC'; if (i.kind !== 'sofaL' && !real) return [[-X, -Y, X, Y]]
+  const b = real ? i.d * .315 : i.corner ? Math.min(98, i.d * .48, i.w * .48) : Math.min(95, i.d * .58), c = real ? i.w * .392 : i.corner ? b : (i.w - 30) / 3 + 15, l = i.side === 'left'
   return [[-X, -Y, X, -Y + b], l ? [-X, -Y + b, -X + c, Y] : [X - c, -Y + b, X, Y]]
 }
 function edges(i: Shape): Edge[] {
@@ -62,9 +62,9 @@ function doors(L: Level, parts: Rect[]) {
 export type Verdict = { state: 'ok' | 'tight' | 'no'; /** The reasons, most important first. */ why: string[]; tips: string[]; rooms: Room[] }
 const cm = (n: number) => Math.round(n) + ' cm', cap = (t: string) => t[0].toUpperCase() + t.slice(1)
 /** Room to walk past, or to sit down at a table. A coffee table belongs close to a sofa. */
-const CLOSE = ['coffee', 'coffeeR', 'coffeeW', 'side', 'sideR', 'sideA', 'ottoman', 'tray'], TABLE = ['table', 'tableR', 'tableS', 'tableC', 'tableF'], SEAT = ['chair', 'chairR', 'chairW', 'bench', 'stool', 'task', 'swivel']
+const CLOSE = ['coffee', 'coffeeR', 'coffeeW', 'coffeeT', 'side', 'sideR', 'sideA', 'ottoman', 'tray'], TABLE = ['table', 'tableR', 'tableS', 'tableC', 'tableF'], SEAT = ['chair', 'chairR', 'chairW', 'chairD', 'chairY', 'bench', 'stool', 'task', 'taskC', 'swivel']
 /** A chair pushed in under its table. */
-const tucked = (a: Item, b: Item) => SEAT.includes(a.kind) && (TABLE.includes(b.kind) || b.kind === 'desk')
+const tucked = (a: Item, b: Item) => SEAT.includes(a.kind) && (TABLE.includes(b.kind) || b.kind === 'desk' || b.kind === 'deskW')
 export function judge(L: Level, g: Graph, it: Item): Verdict {
   const parts = footprint(it), flat = !!DEF[it.kind]?.flat, rooms = flat ? [] : around(L, it), no: string[] = [], tight: string[] = [], tips: string[] = [], f = faceAt(g, it)
   if (!f && !parts.some(r => faceAt(g, r))) return { state: 'no', why: ['It is outside your home. Drag it into a room.'], tips, rooms: [] }
