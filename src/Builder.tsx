@@ -1,3 +1,4 @@
+import { tap } from './tap'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import * as I from 'lucide-react'
 import { create } from 'zustand'
@@ -67,7 +68,7 @@ function Bench({ from }: { from?: Item }) {
   const keep = () => saveLook({ ...item(q), ...like() } as Item, title.slice(0, 40)).then(() => useStore.getState().say('Saved. Find it in the library, under Saved by me.')).catch(() => useStore.getState().say('This browser could not save it.'))
   const count = COUNT[cell.is], front = q.make.front
   return <Modal title={from ? 'Change the design' : 'Build your own furniture'} close={close} wide><div className="mb">
-    <div className="mb-left"><div className="mb-tip"><small className="note">Click a section to change it. Drag a line to resize.</small><button className="link" disabled={!past.length} onClick={() => { setQ(past[past.length - 1]); setPast(p => p.slice(0, -1)); last.current = 0 }}><I.Undo2 size={15} />Undo</button></div><Front q={q} on={[c, k]} pick={(c, k) => { setOn([c, k]); setTab('in') }} move={move} /><div className="mb-pic">{src ? <img src={src} alt="Your furniture in 3D" /> : <I.LoaderCircle className="spin" size={20} />}</div></div>
+    <div className="mb-left"><div className="mb-tip"><small className="note">{tap('Click a section to change it. Drag a line to resize.')}</small><button className="link" disabled={!past.length} onClick={() => { setQ(past[past.length - 1]); setPast(p => p.slice(0, -1)); last.current = 0 }}><I.Undo2 size={15} />Undo</button></div><Front q={q} on={[c, k]} pick={(c, k) => { setOn([c, k]); setTab('in') }} move={move} /><div className="mb-pic">{src ? <img src={src} alt="Your furniture in 3D" /> : <I.LoaderCircle className="spin" size={20} />}</div></div>
     <div className="mb-side"><div className="seg full mb-tabs" role="group" aria-label="What to change">{([['in', 'Inside'], ['size', 'Size and shape'], ['look', 'Colours']] as const).map(([k, n]) => <button key={k} aria-pressed={tab === k} onClick={() => setTab(k)}>{n}</button>)}</div>
       {tab === 'in' && <><h3>What goes in the marked section?</h3><div className="mb-fills">{FILLS.map(f => <button key={f} aria-pressed={cell.is === f} onClick={() => up(d => { const e = d.make.cols[c].cells[k]; e.is = f; delete e.n })}>{ICON[f]}<span>{NAME[f]}</span></button>)}</div>
       {count && <Step id="mb-n" label={count[0]} unit="" by={1} v={cell.n ?? usual(cell.is, W, H)} min={count[1]} max={10} on={n => up(d => { d.make.cols[c].cells[k].n = Math.round(n) }, true)} />}

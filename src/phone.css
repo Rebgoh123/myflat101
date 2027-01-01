@@ -1,0 +1,41 @@
+/* Phones and narrow windows: the picture on top, the choices under it, and a bar between them that folds the choices away. */
+.fold{display:none}
+@media(max-width:800px){
+input,select,textarea{font-size:16px!important}
+.editor,.editor.nopanel{height:100dvh;grid-template:52px minmax(0,1fr) auto auto/minmax(0,1fr);grid-template-areas:'bar' 'stage' 'fold' 'panel'}
+.bar{padding:0 8px 0 2px;gap:4px;grid-template-columns:minmax(0,1fr) auto}.bar svg[viewBox='0 0 32 32'],.bar .right span{display:none}.bar .left{gap:2px}.bar input.name{max-width:none;text-overflow:ellipsis}.bar .right{gap:4px}.bar .right button{width:42px;height:42px;padding:0;border-color:transparent;flex:none}.menu{top:46px;width:min(300px,calc(100vw - 16px))}.bar .menu button{width:auto;height:auto;padding:11px 12px;border:0}
+/* the row over the picture */
+.stagehead{gap:6px;padding:6px 8px;overflow-x:auto;scrollbar-width:none;justify-content:start;border-bottom:1px solid var(--line)}.stagehead .gap,.stagehead [data-wide]{display:none}.stagehead select{flex:1 1 90px;min-width:90px;max-width:none;padding:0 6px;text-overflow:ellipsis}.stagehead .dimbtn{flex-direction:column;gap:1px;height:42px;padding:0 7px;font-size:11px;line-height:1.2}.stagehead .rest{display:none}.stagehead .seg{order:-1;padding:0;background:none}.stagehead .seg button{padding:0 13px;font-size:14px}
+/* on the picture */
+.guide{width:auto;left:8px;right:8px;max-width:none;transform:none;justify-content:space-between;font-size:14px;padding:5px 5px 5px 12px}.stage .guide{top:8px}.guide button{height:38px}
+.pad{left:8px;bottom:8px;transform:none;gap:4px}.pad button{width:50px;height:50px;font-size:11px;gap:1px}.pad.walk{gap:6px}.pad.walk button{width:58px;height:58px}
+.sunbar{right:8px;bottom:8px;padding:3px;gap:0}.sunbar .day span{display:none}.sunbar .day,.sunbar .icon{width:38px;height:44px;padding:0;margin:0}.sunmore{bottom:60px;width:min(260px,calc(100vw - 16px))}
+.stage.split{grid-template:1fr 1fr/1fr}.stage.split .view3d{border:0;border-top:1px solid var(--line)}
+.minimap{left:8px;top:8px;bottom:auto;width:124px;height:96px}.stage .hint{top:8px;left:140px;right:8px;width:auto;max-width:none;transform:none;padding:8px 10px}
+.levels{top:60px;left:8px}.zoom{left:8px;bottom:8px}.zoom button{height:42px;min-width:44px}
+.toast{top:calc(52px + 55px + 8px);bottom:auto;width:calc(100vw - 16px);max-width:none;justify-content:space-between}.toast button{width:36px;height:36px}.toast .undo{height:36px}
+/* a line of help gets its own space, so it never hides the plan */
+.stage:has(>.guide)>.plan{margin-top:54px;height:calc(100% - 54px)}.zoom button{height:38px;min-width:40px;padding:0}
+/* the choices */
+.fold{display:flex;grid-area:fold;height:38px;border:0;border-top:1px solid var(--line);background:var(--soft);font-size:14px;color:var(--ink);z-index:4}.nopanel .fold{display:none}
+.panel,.pick{grid-area:panel;max-height:44dvh;border:0;background:#fff}.panel{padding:14px 16px calc(20px + env(safe-area-inset-bottom));overscroll-behavior:contain}.editor:has(.picking)>.panel{max-height:32dvh}.picked>.panel,.folded>.panel,.folded>.pick{display:none}
+.pick{display:flex;flex-direction:column;min-height:0;z-index:3}.pick>.inspect{position:static;width:auto;max-height:none;box-shadow:none;flex:1;min-height:0;overflow:auto;padding:14px 16px;align-content:start;overscroll-behavior:contain}.pick>.fin{margin:8px 16px calc(8px + env(safe-area-inset-bottom));flex:none;height:46px}.folded>.stagecard{padding-bottom:0}
+.panel h2,.inspect h2{font-size:21px}.link.back,.link.more{min-height:36px}.chips button{height:38px}.cards2 button{height:66px}.inspect .cards2{grid-template-columns:repeat(3,1fr)}.inspect.room .cards2{grid-template-columns:1fr 1fr}.swap button{font-size:11px}.floorgrid{grid-template-columns:repeat(3,1fr)}input[type=range]{height:34px}input[type=range]::-webkit-slider-runnable-track{height:3px}input[type=range]::-webkit-slider-thumb{width:24px;height:24px;margin-top:-10.5px}
+/* first page */
+.home>header{padding:14px 16px}.home main{padding:0 16px 40px;gap:30px}.start{grid-template-columns:1fr;min-height:0}.ways{grid-template-columns:1fr;gap:12px}.ways .waypic{height:150px}.ways button{padding-bottom:16px}.ways button>b{padding:12px 16px 0}.ways button>span:not(.waypic){padding:0 16px}.cards{grid-template-columns:1fr}.start .link.more{min-height:40px;white-space:normal;text-align:start}
+/* windows fill the screen */
+dialog,dialog.wide{width:100vw;max-width:100vw;max-height:100dvh;padding:14px 16px calc(16px + env(safe-area-inset-bottom));margin:auto 0 0}dialog.wide{height:100dvh;align-content:start}dialog header .icon{width:44px;height:44px}dialog .row button{min-height:42px}
+.papers>header{display:grid;grid-template-columns:repeat(3,auto) 1fr;gap:8px 14px;padding:10px 14px}.papers>header h2{grid-column:1/4;grid-row:1}.papers>header .icon{grid-column:4;grid-row:1;justify-self:end;width:42px;height:42px}.papers>header .note{display:none}.papers>header .primary{grid-column:1/-1;height:44px}
+.lib-line,.cat-line{flex-wrap:wrap}.lib-line .search,.cat-line input{flex:1 0 100%}.lib-line button{flex:1;padding:0 8px;font-size:13.5px}.lib{grid-template-columns:1fr 1fr;height:auto;overflow:visible}.lib-top .chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-right:-16px;padding-right:16px}.lib-top .chips>*{flex:none}
+.cat-head{grid-template-columns:1fr}.cat-rows{max-height:none}.cat-row{grid-template-columns:20px 34px repeat(3,1fr);gap:8px}.cat-row .cat-name{grid-column:3/-1}.cat-row select{grid-column:1/-1}.cat-row .cat-num{grid-column:auto}.cat-foot{flex-wrap:wrap}
+.mb-starts{grid-template-columns:1fr 1fr;max-height:none;overflow:visible;gap:12px}.mb{display:block;height:auto}.mb-left{grid-template:auto 190px/1.3fr 1fr;position:sticky;top:-14px;z-index:2;background:#fff;padding-bottom:10px}.mb-tip{grid-column:1/-1}.mb-side{overflow:visible;padding:6px 0 10px}.mb-foot{flex-wrap:wrap;position:sticky;bottom:-16px;background:#fff;padding:10px 0 12px;z-index:3}.mb-foot input{flex:1 0 100%}.mb-foot button{flex:1;padding:0 8px;font-size:14px}
+dialog .row.photo{bottom:-16px;margin:0 -16px;padding:10px 16px calc(12px + env(safe-area-inset-bottom));gap:6px;flex-wrap:wrap;z-index:3}dialog .row.photo button{flex:1 1 auto;padding:0 8px;font-size:14px}.kinds{grid-template-columns:1fr 1fr}.kinds button{padding:9px 10px}.mk-off{flex-wrap:wrap}.need2{grid-template-columns:1fr}.need2 .mk-demo canvas{height:240px}
+}
+/* a phone on its side: the choices beside the picture */
+@media(max-width:800px) and (max-height:480px) and (orientation:landscape){
+.editor,.editor.nopanel{grid-template:48px minmax(0,1fr)/minmax(0,1fr) 300px;grid-template-areas:'bar bar' 'stage panel'}.editor.nopanel,.editor.folded{grid-template:48px minmax(0,1fr) auto/minmax(0,1fr);grid-template-areas:'bar' 'stage' 'fold'}
+.panel,.pick{max-height:none;border-left:1px solid var(--line)}.editor:not(.folded) .fold{display:none}
+}
+@media(min-width:801px) and (max-height:480px){
+.editor{height:100dvh;grid-template:48px minmax(0,1fr)/300px minmax(0,1fr);grid-template-areas:'bar bar' 'panel stage'}.editor.nopanel{grid-template:48px minmax(0,1fr)/minmax(0,1fr);grid-template-areas:'bar' 'stage'}.panel{padding:14px 16px}.pick>.inspect{padding:14px 16px}.pick>.fin{margin:8px 16px}.stagehead{padding:5px 10px;gap:6px}.stagehead [data-wide]{display:none}.minimap{width:130px;height:100px;left:8px;bottom:8px}.editor .toast{left:calc(300px + (100vw - 300px)/2)}.panel h2,.inspect h2{font-size:21px}
+}

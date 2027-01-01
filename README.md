@@ -2,7 +2,7 @@
 
 A free home planner that runs in your browser. Upload your floor plan or draw one, then hack walls, build carpentry, add false ceilings, choose floors and colours, furnish the rooms, walk inside and take photos.
 
-It is made for a computer, not a phone. There is no account and no AI inside.
+It works best on a computer, and also on a phone. There is no account and no AI inside.
 
 **[Open Myflat101](https://rebgoh123.github.io/myflat101/)**
 

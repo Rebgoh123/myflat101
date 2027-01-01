@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import * as I from 'lucide-react'
 import { customise, useFlow } from './flow'
 import { useStore } from './store'
+import { tap } from './tap'
 
 /** What the tour points at, in order. Kept short, so people finish it. */
 const STOPS: [find: string, title: string, text: string][] = [
@@ -28,12 +29,12 @@ export function Guided() {
   if (!stop) return null
   const W = 330, vw = innerWidth, vh = innerHeight, b = box ?? new DOMRect(vw / 2, vh / 2, 0, 0), big = b.width > vw / 2, m = 14, keep = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
   // Beside the thing when there is room, otherwise under or over it. A large area gets the card in its middle.
-  const place = big ? { left: b.left + b.width / 2 - W / 2, top: b.top + b.height / 2 - tall / 2 } : b.right + W + m * 2 < vw && b.left < vw / 3 ? { left: b.right + m, top: keep(b.top, m, vh - tall - m) } : { left: keep(b.left + b.width / 2 - W / 2, m, vw - W - m), top: b.bottom + tall + m * 2 < vh ? b.bottom + m : Math.max(m, b.top - tall - m) }
+  const place = big ? { left: b.left + b.width / 2 - W / 2, top: vw > 800 ? b.top + b.height / 2 - tall / 2 : b.top > tall + m * 2 ? b.top - tall - m : keep(b.bottom + m, m, vh - tall - m) } : b.right + W + m * 2 < vw && b.left < vw / 3 ? { left: b.right + m, top: keep(b.top, m, vh - tall - m) } : { left: keep(b.left + b.width / 2 - W / 2, m, vw - W - m), top: b.bottom + tall + m * 2 < vh ? b.bottom + m : Math.max(m, b.top - tall - m) }
   return <div className="around" onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') end(); if (e.key === 'ArrowRight') move(1); if (e.key === 'ArrowLeft') move(-1)
     if (e.key === 'Tab') { const f = [...card.current!.querySelectorAll<HTMLElement>('button')], i = f.indexOf(document.activeElement as HTMLElement); e.preventDefault(); f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus() } }}>
     <i style={{ left: b.left - 6, top: b.top - 6, width: b.width + 12, height: b.height + 12 }} />
     <div ref={card} role="dialog" aria-modal="true" aria-labelledby="around-t" aria-describedby="around-d" style={{ ...place, width: W }}>
-      <small>{tour! + 1} of {STOPS.length}</small><h3 id="around-t">{stop[1]}</h3><p id="around-d">{stop[2]}</p>
+      <small>{tour! + 1} of {STOPS.length}</small><h3 id="around-t">{tap(stop[1])}</h3><p id="around-d">{tap(stop[2])}</p>
       <div className="row">{tour! + 1 < STOPS.length && <button className="link" onClick={end}>Skip</button>}<span />{tour! > 0 && <button onClick={() => move(-1)}>Back</button>}<button className="primary" onClick={() => move(1)}>{tour! + 1 < STOPS.length ? 'Next' : 'Got it'}</button></div></div>
   </div>
 }

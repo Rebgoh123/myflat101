@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/geist'
 import './app.css'
+import './phone.css'
 import App from './App'
 import { Guard } from './Guard'
 import { useStore } from './store'

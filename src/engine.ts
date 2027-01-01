@@ -74,13 +74,16 @@ export class Engine {
     // Corner shading is soft, so on a sharp screen half resolution looks the same and costs a quarter as much.
     const full = this.ao.setSize.bind(this.ao); this.ao.setSize = (w, h) => { const k = w * h > 2.2e6 || this.quality < 1 ? 2 : 1; full(Math.ceil(w / k), Math.ceil(h / k)) }; this.grain = grains(this.ao.gtaoNoiseTexture)
     this.composer.addPass(this.ao); this.composer.addPass(new OutputPass())
+    // iPhones and iPads cannot blend between full numbers in a picture and would show black, so they get it in half numbers.
+    const whole = r.extensions.has('OES_texture_float_linear'), kind = whole ? THREE.FloatType : THREE.HalfFloatType, fit = (a: Float32Array) => whole ? a : Uint16Array.from(a, THREE.DataUtils.toHalfFloat)
     const L = new HDRLoader(); L.setDataType(THREE.FloatType)
     L.load(assetUrl(skyUrl), t => {
       const d = t.image.data as unknown as Float32Array; for (let i = 0; i < d.length; i++) if (i % 4 < 3) d[i] = Math.min(d[i], 9) // the app has its own sun
       // Light the rooms with a white-balanced copy, as a camera would, and keep the blue sky for the view outside.
       const e = new Float32Array(d.length); for (let i = 0; i < d.length; i += 4) { const l = d[i] * .3 + d[i + 1] * .5 + d[i + 2] * .2; e[i] = l * .82 * 1.04 + d[i] * .18; e[i + 1] = l * .82 + d[i + 1] * .18; e[i + 2] = l * .82 * .95 + d[i + 2] * .18; e[i + 3] = 1 }
       const half = Math.floor(t.image.height / 2) * t.image.width * 4; for (let i = half; i < e.length; i += 4) { e[i] = .98; e[i + 1] = .94; e[i + 2] = .88 } // daylight bounced off the ground and neighbouring blocks
-      const ev = new THREE.DataTexture(e, t.image.width, t.image.height, THREE.RGBAFormat, THREE.FloatType, THREE.EquirectangularReflectionMapping, THREE.RepeatWrapping, THREE.ClampToEdgeWrapping, THREE.LinearFilter, THREE.LinearFilter); ev.flipY = t.flipY; ev.needsUpdate = true
+      const ev = new THREE.DataTexture(fit(e), t.image.width, t.image.height, THREE.RGBAFormat, kind, THREE.EquirectangularReflectionMapping, THREE.RepeatWrapping, THREE.ClampToEdgeWrapping, THREE.LinearFilter, THREE.LinearFilter); ev.flipY = t.flipY; ev.needsUpdate = true
+      if (!whole) { t.type = kind; t.image = { data: fit(d) as never, width: t.image.width, height: t.image.height } }
       t.mapping = THREE.EquirectangularReflectionMapping; t.needsUpdate = true; this.sky = t; this.env = ev; this.scene.environment = ev; this.light()
       // Neighbouring blocks and trees outside the windows, drawn in the background. If a browser cannot do it, there is only sky.
       const k = new Outlook(); k.onmessage = v => { k.terminate(); if (this.disposed && Engine.resting !== this) return; const W = 3072, o = new THREE.DataTexture(v.data, W, W / 2, THREE.RGBAFormat, THREE.HalfFloatType, THREE.EquirectangularReflectionMapping, THREE.RepeatWrapping, THREE.ClampToEdgeWrapping, THREE.LinearFilter, THREE.LinearFilter); o.flipY = t.flipY; o.needsUpdate = true; this.sky?.dispose(); this.sky = o; this.light(); this.shadow() }; k.onerror = () => k.terminate(); k.postMessage({ data: d, width: t.image.width, height: t.image.height })
@@ -106,7 +109,8 @@ export class Engine {
     const w = this.el.clientWidth || 1, h = this.el.clientHeight || 1
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, w < 800 ? 1.5 : 2, Math.max(1, Math.sqrt(5e6 / (w * h)))) * this.quality)
     this.renderer.setSize(w, h, false); this.composer.setPixelRatio(this.renderer.getPixelRatio()); this.composer.setSize(w, h)
-    this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.wake(4)
+    const was = this.camera.aspect; this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.wake(4)
+    if (this.mode === 'orbit' && this.doc && Math.abs(was / this.camera.aspect - 1) > .05 && this.rested && this.rested.distanceTo(this.camera.position) < .05) this.frame()
   }
   // ---------- scene content
   set(doc: Doc, level: number, graph: Graph) {
@@ -358,8 +362,10 @@ export class Engine {
     }
     // Leaves space on the right for the card.
     if (wide < .9) { const k = (140 / (this.el.clientHeight / 2)) * Math.tan((this.camera.fov * Math.PI) / 360) * D, x = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0).multiplyScalar(k); T.add(x); this.camera.position.add(x) }
-    this.orbit.update(); this.light()
+    this.orbit.update(); this.light(); this.rested = this.camera.position.clone()
   }
+  /** Where the camera was left by `frame`. Until somebody moves it, a picture that changes shape is framed again. */
+  rested?: THREE.Vector3
   /** One room is seen from the corner with the least tall furniture in the way. */
   side(cx: number, cy: number) {
     let best = new THREE.Vector3(.3, .86, .5), low = Infinity; const f = this.only; if (!f) return best
@@ -371,7 +377,7 @@ export class Engine {
   }
   setMode(m: 'orbit' | 'walk') {
     if (m === this.mode) return
-    this.mode = m; this.keys.clear(); this.orbit.enabled = m === 'orbit'; this.camera.fov = m === 'walk' ? 66 : 38; this.camera.near = m === 'walk' ? .04 : .1; this.camera.updateProjectionMatrix()
+    this.mode = m; this.keys.clear(); this.orbit.enabled = m === 'orbit'; this.camera.fov = m === 'walk' ? this.camera.aspect < 1 ? 76 : 66 : 38; this.camera.near = m === 'walk' ? .04 : .1; this.camera.updateProjectionMatrix()
     this.path = []; this.showSpot(null); if (m === 'walk') { (document.activeElement as HTMLElement | null)?.blur?.(); this.enter(this.graph.faces.find(f => f.room && f.room.id === this.focusId)) } else this.frame()
     this.show()
     this.ao.updateGtaoMaterial({ radius: m === 'walk' ? .4 : .45, thickness: m === 'walk' ? .6 : 1.2 }); this.ao.blendIntensity = m === 'walk' ? .75 : .95; this.mark(); this.light()
@@ -565,7 +571,10 @@ export class Engine {
     const c = this.renderer.domElement; let d: { x: number; y: number; id?: string; off?: Pt; go?: boolean; look?: boolean; slab?: Pt; lift?: number } | null = null
     const on = (t: EventTarget, n: string, f: (e: any) => void, o?: AddEventListenerOptions) => { t.addEventListener(n, f, o); this.cleanup.push(() => t.removeEventListener(n, f, o)) }
     on(c, 'pointerdown', (e: PointerEvent) => {
-      if (this.busy) return; c.focus(); d = { x: e.clientX, y: e.clientY }
+      if (this.busy) return; c.focus()
+      // A second finger pinches. It never taps or drags a thing.
+      if (!e.isPrimary) { if (this.mode === 'walk' || d?.go && (d.id || d.slab)) return; if (d) d = { x: d.x, y: d.y, go: true }; this.orbit.enabled = this.mode === 'orbit'; return }
+      d = { x: e.clientX, y: e.clientY }
       if (this.mode === 'walk') { d.look = true; d.go = false; c.setPointerCapture(e.pointerId); return }
       if (e.button) return; const h = this.pick(e.clientX, e.clientY), it = h?.type === 'item' ? this.items.get(h.id) : null
       this.aim(e.clientX, e.clientY); const grab = this.slab && this.ray.intersectObjects(this.outline.children, false).find(k => k.object.userData.slide); if (grab) this.hitY = grab.point.y
@@ -656,9 +665,13 @@ export class Engine {
     const wins = L.openings.filter(o => o.kind === 'window' || o.kind === 'sliding').flatMap(o => { const w = L.walls.find(w => w.id === o.wall)!, n = dist(w.a, w.b) || 1, p = { x: w.a.x + (w.b.x - w.a.x) * o.at / n, y: w.a.y + (w.b.y - w.a.y) * o.at / n }; return this.graph.edges.some(e => e.wall === w && f.poly.some((q, i) => project(p, q, f.poly[(i + 1) % f.poly.length]).d < w.t / 2 + 4)) ? [p] : [] })
     // Tall pieces, such as a box-up, block a picture the way a wall does.
     const high = L.items.filter(i => i.elev < 100 && i.elev + i.h > 95 && !DEF[i.kind].flat).map(i => ({ i, c: Math.cos(i.rot * Math.PI / 180), s: Math.sin(i.rot * Math.PI / 180) })), tall = (p: Pt) => high.some(({ i, c, s }) => Math.abs((p.x - i.x) * c + (p.y - i.y) * s) < i.w / 2 && Math.abs(-(p.x - i.x) * s + (p.y - i.y) * c) < i.d / 2)
+    // So does a door standing open.
+    const leaves = L.openings.filter(o => o.kind === 'door' && !o.shut && !o.closed).flatMap(o => { const w = L.walls.find(w => w.id === o.wall); if (!w) return []; const n = dist(w.a, w.b) || 1, ux = (w.b.x - w.a.x) / n, uy = (w.b.y - w.a.y) / n, hs = o.hinge ? 1 : -1, fs = o.flip ? -1 : 1, l = o.w - 7.6, q = o.at + hs * (o.w / 2 - 3.7), a = { x: w.a.x + ux * q - uy * fs * w.t / 2, y: w.a.y + uy * q + ux * fs * w.t / 2 }; return [{ a, b: { x: a.x + (-ux * hs * .21 - uy * fs * .98) * l, y: a.y + (-uy * hs * .21 + ux * fs * .98) * l } }] })
+    const ajar = (p: Pt, near: typeof leaves) => near.some(l => project(p, l.a, l.b).d < 8)
     const all: { s: number; x: number; y: number; yaw: number }[] = [], step = wide > 350 ? 25 : 15
     for (let x = Math.min(...xs) + 20; x < Math.max(...xs); x += step) for (let y = Math.min(...ys) + 20; y < Math.max(...ys); y += step) {
       const p = { x, y }; if (!inside(p, f.poly) || W.some(e => project(p, e.a, e.b).d < e.wall.t / 2 + 22) || things(p, 10)) continue
+      const by2 = leaves.map(l => ({ l, d: project(p, l.a, l.b).d })); if (by2.some(o => o.d < 40)) continue; const L2 = by2.filter(o => o.d < 170).map(o => o.l)
       const by = W.map(e => ({ e, d: project(p, e.a, e.b).d })), W7 = by.filter(o => o.d < 712).map(o => o.e), W3 = by.filter(o => o.d < 262 + o.e.wall.t / 2).map(o => o.e), W2 = by.filter(o => o.d < 150 + o.e.wall.t / 2).map(o => o.e)
       const see = its.map(i => ({ i, d: dist(p, i.p), a: Math.atan2(-(i.p.x - x), -(i.p.y - y)) })).map(o => ({ ...o, ok: clear(p, o.i.p, .8) })), sw = wins.map(q => ({ d: dist(p, q), a: Math.atan2(-(q.x - x), -(q.y - y)), ok: clear(p, q, .85) }))
       for (let k = 0; k < 32; k++) {
@@ -667,7 +680,7 @@ export class Engine {
         for (const w of sw) if (w.ok && off(w.a) < half * .8 && w.d > 150) s += 2.2
         let r = 0; const c = { x: -Math.sin(yaw), y: -Math.cos(yaw) }; while (r < 700 && !W7.some(e => near({ x: x + c.x * r, y: y + c.y * r }, e, 8))) r += 25; s += Math.min(r, 600) / 130
         // A wall close to the lens fills the picture with nothing.
-        for (let q = -3; q <= 3; q++) { const a = yaw + q * half * .3, e = { x: -Math.sin(a), y: -Math.cos(a) }; let t = 0; while (t < 160 && !tall({ x: x + e.x * t, y: y + e.y * t }) && !W2.some(g => near({ x: x + e.x * t, y: y + e.y * t }, g, g.wall.t / 2 + 2))) t += 20; if (t < 160) s -= (160 - t) / 28 }
+        for (let q = -3; q <= 3; q++) { const a = yaw + q * half * .3, e = { x: -Math.sin(a), y: -Math.cos(a) }; let t = 0; while (t < 160 && !tall({ x: x + e.x * t, y: y + e.y * t }) && !(L2.length && ajar({ x: x + e.x * t, y: y + e.y * t }, L2)) && !W2.some(g => near({ x: x + e.x * t, y: y + e.y * t }, g, g.wall.t / 2 + 2))) t += 20; if (t < 160) s -= (160 - t) / 28 }
         // So does a long bare wall with nothing standing against it.
         for (let q = -4; q <= 4; q++) { const a = yaw + q * half * .24, e = { x: -Math.sin(a), y: -Math.cos(a) }; if (see.some(o => o.ok && o.d > o.i.r && Math.abs(Math.atan2(Math.sin(o.a - a), Math.cos(o.a - a))) < Math.atan2(o.i.r, o.d) + .05) || sw.some(o => o.ok && Math.abs(Math.atan2(Math.sin(o.a - a), Math.cos(o.a - a))) < .3)) continue; let t = 0; while (t < 280 && !W3.some(g => near({ x: x + e.x * t, y: y + e.y * t }, g, g.wall.t / 2 + 6))) t += 35; if (t < 280) s -= 1 }
         all.push({ s, x, y, yaw })

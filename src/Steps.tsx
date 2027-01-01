@@ -1,4 +1,5 @@
 import { doorFor, missingDoor } from './entrance'
+import { tap } from './tap'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as I from 'lucide-react'
 import { analyse, dist, faceAt, overlap, uid, clamp, isWet, lowered, metres, roomFloor, type Ceiling, type Graph, type Item, type Level, type Room, type RoomType } from './model'
@@ -160,7 +161,7 @@ function Wishes({ graph, room }: { graph: Graph; room: Room }) {
 const Do = ({ i, n, t, on }: { i: ReactNode; n: string; t: string; on: () => void }) => <button className="do" onClick={on}>{i}<span><b>{n}</b><small>{t}</small></span></button>
 export function Steps({ graph, photo }: { graph: Graph; photo: (room: string | null, evening: boolean) => void }) {
   const f = useFlow(), s = useStore(), { doc, level, edit, set } = s, L = doc!.levels[level], room = L.rooms.find(r => r.id === f.room), face = graph.faces.find(q => q.room && q.room.id === f.room)
-  const Head = useMemo(() => ({ t, sub }: { t: string; sub?: ReactNode }) => <>{f.at !== 'home' && f.at !== 'done' && <button className="link back" onClick={back}><I.ChevronLeft size={18} />Back</button>}<h2>{t}</h2>{sub && <p className="note">{sub}</p>}</>, [f.at])
+  const Head = useMemo(() => ({ t, sub }: { t: string; sub?: ReactNode }) => <>{f.at !== 'home' && f.at !== 'done' && <button className="link back" onClick={back}><I.ChevronLeft size={18} />Back</button>}<h2>{tap(t)}</h2>{sub && <p className="note">{typeof sub === 'string' ? tap(sub) : sub}</p>}</>, [f.at])
   const done = <button className="primary wide last" onClick={home}>Done</button>
   // A ceiling is only seen from below, so step inside and look up at it.
   useEffect(() => { if (f.at !== 'ceil2' || !f.room) return; set({ view: 'walk' }); const id = f.room; let n = 0; const t = setInterval(() => { const e = engineRef.current; if (e?.mode === 'walk' && e.graph) { clearInterval(t); setTimeout(() => engineRef.current?.lookUp(id), 120) } else if (++n > 60) clearInterval(t) }, 100); return () => clearInterval(t) }, [f.at, f.room])
