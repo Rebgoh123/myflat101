@@ -38,4 +38,6 @@ function draw(src: { data: Float32Array; width: number; height: number }) {
   }
   return out
 }
-onmessage = e => { const o = draw(e.data); (postMessage as (m: unknown, t: Transferable[]) => void)(o, [o.buffer]) }
+/** Half as wide and high, for phones. It is already soft, so every second point is enough. */
+const half = (o: Uint16Array) => { const a = new Uint32Array(o.buffer), w = W / 2, b = new Uint32Array(w * H); for (let j = 0, i = 0; j < H; j += 2) for (let x = 0; x < W; x += 2, i += 2) { const k = (j * W + x) * 2; b[i] = a[k]; b[i + 1] = a[k + 1] } return new Uint16Array(b.buffer) }
+onmessage = e => { const d = draw(e.data), o = e.data.small ? half(d) : d; (postMessage as (m: unknown, t: Transferable[]) => void)(o, [o.buffer]) }

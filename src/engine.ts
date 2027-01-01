@@ -20,6 +20,7 @@ import { panes } from './walls'
 import { grains, meter, plainly, room } from './bounce'
 import { away, Still } from './still'
 import { Fine } from './fine'
+import { PHONE, SMALL } from './tap'
 import Outlook from './outlook.worker?worker&inline'
 import { Denoiser } from './denoise'
 import { bends, panelAt, gapAt } from './carpentry'
@@ -59,12 +60,13 @@ export class Engine {
   constructor(public el: HTMLElement, public hooks: Hooks) {
     const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
     r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap; r.shadowMap.autoUpdate = false
+    if (PHONE) r.capabilities.maxTextureSize = SMALL
     r.toneMapping = TONE; r.setPixelRatio(Math.min(devicePixelRatio, innerWidth < 800 ? 1.5 : 2))
     r.domElement.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;outline:none'; r.domElement.tabIndex = 0
     el.appendChild(r.domElement); r.domElement.addEventListener('webglcontextrestored', () => setTimeout(() => { this.light(); this.shadow(); this.resize() }, 50))
     this.orbit = new OrbitControls(this.camera, r.domElement); Object.assign(this.orbit, { enableDamping: true, dampingFactor: .09, maxPolarAngle: 1.5, minDistance: 1, maxDistance: 60, zoomToCursor: true })
     this.orbit.addEventListener('change', () => this.wake())
-    const s = this.sun; s.castShadow = true; s.shadow.mapSize.set(4096, 4096); s.shadow.bias = -.0002; s.shadow.normalBias = .025; s.shadow.radius = 3
+    const s = this.sun; s.castShadow = true; s.shadow.mapSize.setScalar(PHONE ? 2048 : 4096); s.shadow.bias = -.0002; s.shadow.normalBias = .025; s.shadow.radius = 3
     this.ground = new THREE.Mesh(new THREE.CircleGeometry(80, 64), new THREE.ShadowMaterial({ opacity: .16 })); this.ground.rotation.x = -Math.PI / 2; this.ground.receiveShadow = true
     this.scene.add(s, s.target, this.ground, this.shell, this.things, this.ceilings, this.outline, this.rulers)
     for (let i = 0; i < 8; i++) { const p = new THREE.PointLight('#ffecd9', 0, 9, 1.7); this.lamps.push(p); this.scene.add(p) }
@@ -86,7 +88,7 @@ export class Engine {
       if (!whole) { t.type = kind; t.image = { data: fit(d) as never, width: t.image.width, height: t.image.height } }
       t.mapping = THREE.EquirectangularReflectionMapping; t.needsUpdate = true; this.sky = t; this.env = ev; this.scene.environment = ev; this.light()
       // Neighbouring blocks and trees outside the windows, drawn in the background. If a browser cannot do it, there is only sky.
-      const k = new Outlook(); k.onmessage = v => { k.terminate(); if (this.disposed && Engine.resting !== this) return; const W = 3072, o = new THREE.DataTexture(v.data, W, W / 2, THREE.RGBAFormat, THREE.HalfFloatType, THREE.EquirectangularReflectionMapping, THREE.RepeatWrapping, THREE.ClampToEdgeWrapping, THREE.LinearFilter, THREE.LinearFilter); o.flipY = t.flipY; o.needsUpdate = true; this.sky?.dispose(); this.sky = o; this.light(); this.shadow() }; k.onerror = () => k.terminate(); k.postMessage({ data: d, width: t.image.width, height: t.image.height })
+      const k = new Outlook(); k.onmessage = v => { k.terminate(); if (this.disposed && Engine.resting !== this) return; const W = PHONE ? 1536 : 3072, o = new THREE.DataTexture(v.data, W, W / 2, THREE.RGBAFormat, THREE.HalfFloatType, THREE.EquirectangularReflectionMapping, THREE.RepeatWrapping, THREE.ClampToEdgeWrapping, THREE.LinearFilter, THREE.LinearFilter); o.flipY = t.flipY; o.needsUpdate = true; this.sky?.dispose(); this.sky = o; this.light(); this.shadow() }; k.onerror = () => k.terminate(); k.postMessage({ data: d, width: t.image.width, height: t.image.height, small: PHONE })
     })
     RectAreaLightUniformsLib.init(); for (let i = 0; i < 4; i++) { const l = new THREE.RectAreaLight('#fbfaf6', 0, 1, 1); l.visible = false; this.panes.push(l); s.parent!.add(l) }
     { const b = this.beam; b.castShadow = true; b.shadow.mapSize.set(1024, 1024); b.shadow.camera.near = .3; b.shadow.bias = -.0006; b.shadow.normalBias = .02; b.visible = false; this.scene.add(b, b.target) }
@@ -103,6 +105,8 @@ export class Engine {
   shadow() { this.shade = this.relit = true; this.version++; this.wake(3) }
   /** Goes up with every change to the home or its light, so real light knows when to start afresh. */
   version = 0; away = 0; real?: Still; seen = new THREE.Matrix4(); seenAt = 0
+  /** Lets go of real light and the memory it holds. */
+  dim() { this.real?.dispose(); this.real = undefined }
   rest() { this.disposed = true; this.real?.dispose(); this.real = undefined; cancelAnimationFrame(this.raf); this.sizes.disconnect(); this.renderer.domElement.remove(); Engine.resting = this }
   resize() {
     if (this.busy) return
@@ -429,18 +433,23 @@ export class Engine {
     if (!this.spot) { this.spot = new THREE.Mesh(new THREE.RingGeometry(.13, .17, 48), new THREE.MeshBasicMaterial({ color: '#41683c', transparent: true, opacity: .85, depthWrite: false })); this.spot.rotation.x = -Math.PI / 2 }
     if (p) { this.spot.position.set(p.x / 100, this.y0 + .025, p.y / 100); if (!this.spot.parent) this.outline.add(this.spot); this.wake(2) } else if (this.spot.parent) { this.outline.remove(this.spot); this.wake(2) }
   }
+  /** How far into its stride a walk or turn is, 0 to 1, so nothing starts with a jerk. */
+  stride = 0; swing = 0
+  /** A slow viewing pace: about a metre a second, and never turning faster than the eye can follow. */
   step(dt: number) {
     const k = this.keys, f = (k.has('w') || k.has('arrowup') ? 1 : 0) - (k.has('s') || k.has('arrowdown') ? 1 : 0), s = (k.has('d') ? 1 : 0) - (k.has('a') ? 1 : 0), t = (k.has('arrowleft') ? 1 : 0) - (k.has('arrowright') ? 1 : 0)
-    if (t) { this.yaw += t * dt * 1.6; this.wake() }
+    this.swing = t ? Math.min(1, this.swing + dt * 4) : 0; this.stride = f || s || this.path.length ? Math.min(1, this.stride + dt * 2.5) : 0
+    if (t) { this.yaw += t * dt * .85 * this.swing; this.wake() }
     if (f || s) this.path = []
     else if (this.path.length) {
-      let left = 2.1 * dt * 100; const here = { x: this.pos.x * 100, y: this.pos.z * 100 }, q0 = this.path[0], far = this.path.reduce((n, p, i) => n + dist(i ? this.path[i - 1] : here, p), 0)
-      if (far > 25 && !t) { const want = Math.atan2(-(q0.x - here.x), -(q0.y - here.y)), e = Math.atan2(Math.sin(want - this.yaw), Math.cos(want - this.yaw)); this.yaw += e * Math.min(1, dt * 3.2) }
+      let ease = 1; const here = { x: this.pos.x * 100, y: this.pos.z * 100 }, q0 = this.path[0], far = this.path.reduce((n, p, i) => n + dist(i ? this.path[i - 1] : here, p), 0)
+      if (far > 25 && !t) { const want = Math.atan2(-(q0.x - here.x), -(q0.y - here.y)), e = Math.atan2(Math.sin(want - this.yaw), Math.cos(want - this.yaw)); this.yaw += clamp(e * 2.2, -.95, .95) * dt; ease = clamp(1.15 - Math.abs(e) / 1.4, .2, 1) }
+      let left = 105 * dt * this.stride * ease * clamp(far / 50, .3, 1)
       while (left > 0 && this.path.length) { const q = this.path[0], d = dist(here, q); if (d <= left) { here.x = q.x; here.y = q.y; left -= d; this.path.shift() } else { here.x += ((q.x - here.x) / d) * left; here.y += ((q.y - here.y) / d) * left; left = 0 } }
       this.pos.x = here.x / 100; this.pos.z = here.y / 100; this.wake(); this.hooks.walk({ x: here.x, y: here.y, yaw: this.yaw })
     }
     if (f || s) {
-      const v = (k.has('shift') ? 3.2 : 1.7) * dt / Math.hypot(f, s), dx = (-Math.sin(this.yaw) * f + Math.cos(this.yaw) * s) * v, dz = (-Math.cos(this.yaw) * f - Math.sin(this.yaw) * s) * v
+      const v = (k.has('shift') ? 2 : .95) * this.stride * dt / Math.hypot(f, s), dx = (-Math.sin(this.yaw) * f + Math.cos(this.yaw) * s) * v, dz = (-Math.cos(this.yaw) * f - Math.sin(this.yaw) * s) * v
       const stuck = this.blocked(this.pos.x, this.pos.z)
       if (stuck || !this.blocked(this.pos.x + dx, this.pos.z)) this.pos.x += dx; if (stuck || !this.blocked(this.pos.x, this.pos.z + dz)) this.pos.z += dz
       this.wake(); this.hooks.walk({ x: this.pos.x * 100, y: this.pos.z * 100, yaw: this.yaw })
@@ -545,7 +554,7 @@ export class Engine {
     if (this.mode === 'walk' && Math.abs(this.goal - this.gain) > .01) { this.gain = lerp(this.goal, this.gain, Math.exp(-dt * 7)); this.expose(); this.wake() }
     if (this.dirty > 0 && this.real && (this.mode !== 'walk' || this.seenAt !== this.version || !this.camera.matrixWorld.equals(this.seen))) this.real.hide()
     // Real light holds a lot of memory, so it is let go half a minute after leaving the inside view.
-    if (this.mode === 'walk') this.away = t; else if (this.real && t - this.away > 30000) { this.real.dispose(); this.real = undefined }
+    if (this.mode === 'walk') this.away = t; else if (this.real && (t - this.away > (PHONE ? 4000 : 30000))) { this.real.dispose(); this.real = undefined }
     if (this.dirty > 0) { this.dirty--; this.seenAt = this.version; this.seen.copy(this.camera.matrixWorld); this.ceilings.visible = this.mode === 'walk'; this.ground.visible = this.mode === 'orbit'; this.ground.position.y = -.13; for (const e of this.items.values()) if (['ceiling', 'fan', 'barlight'].includes(e.it.kind)) e.g.visible = this.mode === 'walk' || e.it.id === this.sel && this.has(e); this.cut(); this.pace(t); if (this.shade && (this.drawn++ % 3 === 0 || this.dirty < 2)) { this.renderer.shadowMap.needsUpdate = true; this.shade = false } this.relight(); this.composer.render(); this.still = 0; if (this.fine) { this.fine = 0; this.shade = true } }
     else if (this.quality < 1) { if (++this.still > 12) { this.quality = 1; this.slow = 0; this.weak = true; this.resize() } } // sharp again once you stop
     else if (++this.still > 5 && this.fine < (this.weak ? 10 : 24)) this.refine()
@@ -597,6 +606,7 @@ export class Engine {
     on(c, 'wheel', (e: WheelEvent) => { if (this.mode === 'walk') { e.preventDefault(); this.camera.fov = clamp(this.camera.fov + e.deltaY * .03, 35, 80); this.camera.updateProjectionMatrix(); this.wake() } }, { passive: false })
     const typing = (e: KeyboardEvent) => /INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName) && !/range|checkbox/.test((e.target as HTMLInputElement).type)
     on(window, 'keydown', (e: KeyboardEvent) => { const k = e.key.toLowerCase(); if (this.mode === 'walk' && !typing(e) && !e.metaKey && !e.ctrlKey && ['w', 'a', 's', 'd', 'shift', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) { e.preventDefault(); this.keys.add(k) } else if (this.mode === 'orbit' && !this.sel && !this.busy && !/INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName) && !e.metaKey && !e.ctrlKey && k.startsWith('arrow') && !document.querySelector('dialog[open]')) { e.preventDefault(); this.keys.add(k) } })
+    if (PHONE) on(document, 'visibilitychange', () => { if (document.hidden) this.dim() })
     on(window, 'keyup', (e: KeyboardEvent) => this.keys.delete(e.key.toLowerCase())); on(window, 'blur', () => this.keys.clear())
   }
   // ---------- photo
@@ -760,7 +770,7 @@ export class Engine {
   }
   /** Ray-traced still: simulates bounced light, refining until `samples`. */
   async photo(width: number, samples: number, onProgress: (n: number, url?: string) => void, stop: () => boolean, lamps = true, aspect?: number, warm = .3) {
-    const [{ WebGLPathTracer }, { sorter }] = await Promise.all([import('three-gpu-pathtracer'), import('./sort')])
+    const [{ WebGLPathTracer }, { sorter }] = await Promise.all([import('three-gpu-pathtracer'), import('./sort')]); if (PHONE) this.dim()
     if (this.mode === 'walk') this.step(0); if (aspect) { this.camera.aspect = aspect; this.camera.updateProjectionMatrix() } this.camera.updateMatrixWorld()
     const open = this.gain; this.gain = 1; this.expose()
     const r = this.renderer, pr = r.getPixelRatio(), exp = r.toneMappingExposure, walk = this.mode === 'walk', breath = () => new Promise<void>(q => setTimeout(q, 30)); this.busy = true; await breath(); const skip = walk ? this.unseen() : []; for (const e of skip) e.g.visible = false; let scene: THREE.Scene; try { scene = this.flatten() } finally { for (const e of skip) e.g.visible = true } const pt = new WebGLPathTracer(r); quickShade(pt)

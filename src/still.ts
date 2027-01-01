@@ -6,10 +6,18 @@ import { glow, slats } from './materials'
 import { develop, TONE } from './engine'
 import { clamp } from './model'
 import { quickShade } from './shade'
+import { PHONE, SMALL } from './tap'
 
 const lerp = THREE.MathUtils.lerp, nap = (ms: number) => new Promise<void>(q => setTimeout(q, ms)), clones = new Map<THREE.Material, THREE.MeshStandardMaterial>()
 /** Nobody is looking at the room: the tab is hidden or a window such as Take a photo is open over it. */
 export const away = () => document.hidden || !!document.querySelector('dialog[open], .papers')
+/**
+ * A phone that runs out of memory reloads the page by itself. If that happened while real light was being worked out,
+ * it stays off until the page is opened again, so the same thing cannot happen over and over.
+ */
+const KEY = 'pf-light', note = (on: boolean) => { if (PHONE) try { on ? sessionStorage.setItem(KEY, '1') : sessionStorage.removeItem(KEY) } catch { /* private window */ } }
+const tooMuch = (() => { try { return PHONE && sessionStorage.getItem(KEY) === '1' } catch { return false } })()
+addEventListener('pagehide', () => { if (!tooMuch) note(false) })
 /** Points followed for light. The picture itself is drawn larger, by `Fine`. */
 const LIGHT = 5.5e5
 /**
@@ -26,12 +34,12 @@ export class Still {
   private mark(n: string) { this.marks.push([n, Math.round(performance.now())]) }
   private step<T>(f: () => T, n = '') { const t = performance.now(), v = f(), d = performance.now() - t; this.held = Math.max(this.held, d); if (d > 15) this.log.push([n, Math.round(d)]); return v }
   async start() {
-    const e = this.e; if (this.on || this.busy || this.slow || e.mode !== 'walk') return; this.busy = this.on = true; const me = ++this.run, gone = () => me !== this.run || e.disposed || away()
+    const e = this.e; if (this.on || this.busy || this.slow || tooMuch || e.mode !== 'walk') return; this.busy = this.on = true; note(true); const me = ++this.run, gone = () => me !== this.run || e.disposed || away()
     try {
       const [{ WebGLPathTracer }, { sorter }] = await Promise.all([import('three-gpu-pathtracer'), import('./sort')]); if (gone()) return
       this.marks = []; this.mark('begin')
       const day = 1 - e.night(), cam = e.camera.clone() as THREE.PerspectiveCamera; cam.updateMatrixWorld()
-      if (!this.r) { this.r = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' }); this.r.toneMapping = TONE; this.r.domElement.addEventListener('webglcontextlost', () => { this.slow = true; this.hide() }) }
+      if (!this.r) { this.r = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' }); if (PHONE) this.r.capabilities.maxTextureSize = SMALL; this.r.toneMapping = TONE; this.r.domElement.addEventListener('webglcontextlost', () => { this.slow = true; this.hide() }) }
       const r = this.r, W = e.el.clientWidth, H = e.el.clientHeight, k = Math.min(2, Math.sqrt(1.5e6 / (W * H))), w = Math.round(W * k), h = Math.round(H * k); r.setPixelRatio(1); r.setSize(w, h, false)
       const fresh = this.made !== e.version
       if (fresh) {
@@ -40,7 +48,7 @@ export class Still {
       }
       this.mark('copied'); const s = this.scene!; for (const o of [...s.children]) if ((o as THREE.RectAreaLight).isRectAreaLight) s.remove(o)
       const lit = this.step(() => { const l = e.portals(s); e.fittings(s); return l }, 'lights'); s.environmentIntensity = lit ? 0 : lerp(2.75, .15, 1 - day); s.backgroundIntensity = lerp(1.1, .025, 1 - day) * lerp(1, 3.6, day)
-      if (!this.pt) quickShade(this.pt = new WebGLPathTracer(r)); const pt = this.pt; pt.bounces = 6; pt.filterGlossyFactor = .7; pt.renderToCanvas = false; pt.minSamples = 0; pt.renderDelay = 0; pt.fadeDuration = 0; pt.rasterizeScene = false; pt.dynamicLowRes = false; pt.textureSize.set(1024, 1024); pt.tiles.set(3, 3); pt.renderScale = Math.min(1, Math.sqrt(LIGHT / (w * h)))
+      if (!this.pt) quickShade(this.pt = new WebGLPathTracer(r)); const pt = this.pt; pt.bounces = 6; pt.filterGlossyFactor = .7; pt.renderToCanvas = false; pt.minSamples = 0; pt.renderDelay = 0; pt.fadeDuration = 0; pt.rasterizeScene = false; pt.dynamicLowRes = false; pt.textureSize.setScalar(PHONE ? 512 : 1024); pt.tiles.set(3, 3); pt.renderScale = Math.min(1, Math.sqrt(LIGHT / (w * h)))
       // Surface pictures go to the graphics chip one at a time, with a breath in between, while the shapes are sorted in the background.
       const load = async () => { const T = new Set<THREE.Texture>(); s.traverse(o => { const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m) for (const t of [m.map, m.normalMap, m.roughnessMap, m.metalnessMap, m.emissiveMap]) if (t?.image) T.add(t) }); for (const t of T) { if (gone()) return; this.step(() => r.initTexture(t), 'picture'); await nap(8) } }
       // Handing the home to the graphics chip takes a moment in one go. If a window has opened over the room meanwhile, that waits until it closes.
@@ -63,7 +71,7 @@ export class Still {
           if (n === 2 && this.each > 2000) { this.slow = true; this.hide(); return }
           if (at.has(n)) { await send(0); await show(n); t1 = performance.now() } }
       }
-    } catch (x) { console.warn('Real light is not available here', x); this.slow = true; this.out.style.opacity = '0' } finally { this.busy = false; if (away()) this.hide(); if (me !== this.run) this.e.wake(1) }
+    } catch (x) { console.warn('Real light is not available here', x); this.slow = true; this.out.style.opacity = '0' } finally { this.busy = false; note(false); if (away()) this.hide(); if (me !== this.run) this.e.wake(1) }
   }
   private drop() { this.scene?.traverse(o => (o as THREE.Mesh).geometry?.dispose()); this.scene = undefined; this.made = -1 }
   dispose() { this.run++; this.drop(); try { this.pt?.dispose() } catch { /* frees itself */ } this.fine?.dispose(); this.dn?.dispose(); this.r?.dispose(); this.r?.forceContextLoss(); this.r = this.pt = this.dn = this.fine = undefined; this.out.remove() }
