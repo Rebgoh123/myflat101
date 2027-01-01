@@ -34,6 +34,10 @@ const looks = ({ id, x, y, rot, elev, lock, ...rest }: Item) => JSON.stringify(r
 /** Keeps paint, cloth and wood the colour of their swatch. */
 type Spot = { s: number; x: number; y: number; yaw: number }
 /** Best places to stand in each room, worked out once for each version of the home. */
+/** Whether a point is closer to a wall than this. Asked many thousand times, so it makes nothing new. */
+const near = (p: Pt, e: { a: Pt; b: Pt }, r: number) => { const x = e.b.x - e.a.x, y = e.b.y - e.a.y, n = x * x + y * y, t = n ? Math.min(1, Math.max(0, ((p.x - e.a.x) * x + (p.y - e.a.y) * y) / n)) : 0, u = p.x - e.a.x - t * x, v = p.y - e.a.y - t * y; return u * u + v * v < r * r }
+/** Half the width of a photo, as an angle. */
+const HALF = 38 * Math.PI / 180
 const SPOTS = new WeakMap<object, Map<string, Spot[]>>()
 export const TONE = THREE.NeutralToneMapping
 /** How high a wall is left standing, in cm, when it is in the way of the view. */
@@ -374,18 +378,10 @@ export class Engine {
   }
   /** Everything that really stands there, leaving out dividing lines. */
   get solids() { return this.graph.edges.filter(e => !e.wall.open) }
-  /** Picks a natural first viewpoint: clear floor, looking across the living room at its furniture. */
+  /** Walks in where a photographer would stand: the same clear corner that photos use, at eye height. */
   enter(face?: Graph['faces'][number]) {
-    const f = face ?? this.graph.faces.find(f => f.room?.type === 'living') ?? [...this.graph.faces].sort((a, b) => b.area - a.area)[0]; if (!f) return this.jump({ x: 0, y: 0 }); const things = this.solid()
-    const its = this.doc.levels[this.level].items.filter(i => i.elev < 60 && !DEF[i.kind].flat && inside(i, f.poly)), key = its.filter(i => /sofa|tvunit|coffee|armchair/.test(i.kind)), T = key.length ? key : its; if (!T.length) return this.jump(f.label)
-    const c = { x: T.reduce((s, i) => s + i.x, 0) / T.length, y: T.reduce((s, i) => s + i.y, 0) / T.length }, clear = (p: Pt, r: number) => !this.solids.some(e => project(p, e.a, e.b).d < e.wall.t / 2 + r)
-    const xs = f.poly.map(p => p.x), ys = f.poly.map(p => p.y); let best = f.label, bs = -1
-    for (let x = Math.min(...xs); x < Math.max(...xs); x += 20) for (let y = Math.min(...ys); y < Math.max(...ys); y += 20) {
-      const p = { x, y }, d = dist(p, c); if (!inside(p, f.poly) || !clear(p, 28) || things(p, 14)) continue
-      let see = true; for (let t = .1; t < 1; t += .05) if (!clear({ x: x + (c.x - x) * t, y: y + (c.y - y) * t }, 8)) { see = false; break }
-      const s = (see ? 500 : 0) + Math.min(d, 480); if (s > bs) { bs = s; best = p }
-    }
-    this.jump(best, Math.atan2(-(c.x - best.x), -(c.y - best.y))); this.pitch = -.12
+    const f = face ?? this.graph.faces.find(f => f.room?.type === 'living') ?? [...this.graph.faces].sort((a, b) => b.area - a.area)[0]; if (!f) return this.jump({ x: 0, y: 0 })
+    const best = this.picks(f).find(p => !this.blocked(p.x / 100, p.y / 100)); if (!best) return this.jump(f.label); this.jump(best, best.yaw); this.pitch = -.12
   }
   /** Stands at a point, facing the longest clear view. */
   jump(p: Pt, yaw?: number) {
@@ -647,13 +643,15 @@ export class Engine {
   }
   /** Stands where a photographer would: a clear corner, camera at chest height and dead level, with the most furniture and a window in view. */
   shoot(id: string, angle = 0) {
-    const f = this.graph.faces.find(f => f.room?.id === id); if (!f) return; this.camera.updateProjectionMatrix(); const half = 38 * Math.PI / 180, L = this.doc.levels[this.level], known = SPOTS.get(L) ?? SPOTS.set(L, new Map()).get(L)!, picks = known.get(id) ?? this.spots(f, half); known.set(id, picks)
+    const f = this.graph.faces.find(f => f.room?.id === id); if (!f) return; this.camera.updateProjectionMatrix(); const half = HALF, picks = this.picks(f)
     const best = picks[angle % Math.max(1, picks.length)] ?? { x: f.label.x, y: f.label.y, yaw: 0 }
     this.path = []; this.pos.set(best.x / 100, this.y0 + 1.2, best.y / 100); this.yaw = best.yaw; this.pitch = 0; this.camera.aspect = 1.5; this.camera.fov = 2 * Math.atan(Math.tan(half) / 1.5) * 180 / Math.PI; this.camera.updateProjectionMatrix(); this.step(0); this.wake(4); return picks.length
   }
+  /** The best places to stand in a room, worked out once until the home changes. */
+  private picks(f: Graph['faces'][number]) { const L = this.doc.levels[this.level], known = SPOTS.get(L) ?? SPOTS.set(L, new Map()).get(L)!, id = f.room?.id ?? ''; let p = known.get(id); if (!p) { p = this.spots(f, HALF); if (id) known.set(id, p) } return p }
   private spots(f: Graph['faces'][number], half: number): Spot[] {
     const L = this.doc.levels[this.level], things = this.solid(), W = this.solids, xs = f.poly.map(p => p.x), ys = f.poly.map(p => p.y), wide = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys))
-    const clear = (a: Pt, b: Pt, upto = .92) => { const n = Math.max(2, Math.ceil(dist(a, b) / 12)); for (let i = 1; i < n * upto; i++) { const p = { x: a.x + (b.x - a.x) * i / n, y: a.y + (b.y - a.y) * i / n }; if (W.some(e => project(p, e.a, e.b).d < 5)) return false } return true }
+    const clear = (a: Pt, b: Pt, upto = .92) => { const n = Math.max(2, Math.ceil(dist(a, b) / 12)); for (let i = 1; i < n * upto; i++) { const p = { x: a.x + (b.x - a.x) * i / n, y: a.y + (b.y - a.y) * i / n }; if (W.some(e => near(p, e, 5))) return false } return true }
     const its = L.items.filter(i => inside(i, f.poly) && !DEF[i.kind].flat && i.elev < 230 && i.kind !== 'curtain').map(i => ({ p: { x: i.x, y: i.y }, r: Math.max(i.w, i.d) / 2, tall: i.elev < 100 && i.elev + i.h > 95, v: /sofa|bed|table$|tableR|coffee|tvunit|my_|base|hob|vanity/.test(i.kind) ? 3 : i.elev || i.w * i.d < 1500 ? .5 : 1.4 }))
     const wins = L.openings.filter(o => o.kind === 'window' || o.kind === 'sliding').flatMap(o => { const w = L.walls.find(w => w.id === o.wall)!, n = dist(w.a, w.b) || 1, p = { x: w.a.x + (w.b.x - w.a.x) * o.at / n, y: w.a.y + (w.b.y - w.a.y) * o.at / n }; return this.graph.edges.some(e => e.wall === w && f.poly.some((q, i) => project(p, q, f.poly[(i + 1) % f.poly.length]).d < w.t / 2 + 4)) ? [p] : [] })
     // Tall pieces, such as a box-up, block a picture the way a wall does.
@@ -661,16 +659,17 @@ export class Engine {
     const all: { s: number; x: number; y: number; yaw: number }[] = [], step = wide > 350 ? 25 : 15
     for (let x = Math.min(...xs) + 20; x < Math.max(...xs); x += step) for (let y = Math.min(...ys) + 20; y < Math.max(...ys); y += step) {
       const p = { x, y }; if (!inside(p, f.poly) || W.some(e => project(p, e.a, e.b).d < e.wall.t / 2 + 22) || things(p, 10)) continue
+      const by = W.map(e => ({ e, d: project(p, e.a, e.b).d })), W7 = by.filter(o => o.d < 712).map(o => o.e), W3 = by.filter(o => o.d < 262 + o.e.wall.t / 2).map(o => o.e), W2 = by.filter(o => o.d < 150 + o.e.wall.t / 2).map(o => o.e)
       const see = its.map(i => ({ i, d: dist(p, i.p), a: Math.atan2(-(i.p.x - x), -(i.p.y - y)) })).map(o => ({ ...o, ok: clear(p, o.i.p, .8) })), sw = wins.map(q => ({ d: dist(p, q), a: Math.atan2(-(q.x - x), -(q.y - y)), ok: clear(p, q, .85) }))
       for (let k = 0; k < 32; k++) {
         const yaw = k * Math.PI / 16, off = (a: number) => Math.abs(Math.atan2(Math.sin(a - yaw), Math.cos(a - yaw))); let s = 0
         for (const o of see) { const a = off(o.a); if (!o.ok || a > half * 1.05) continue; if (o.d < o.i.r + 60) { s -= o.i.tall ? 9 : 2.5; continue } s += o.i.v * (a < half * .7 ? 1 : .55) * Math.min(1, o.d / 200) }
         for (const w of sw) if (w.ok && off(w.a) < half * .8 && w.d > 150) s += 2.2
-        let r = 0; const c = { x: -Math.sin(yaw), y: -Math.cos(yaw) }; while (r < 700 && !W.some(e => project({ x: x + c.x * r, y: y + c.y * r }, e.a, e.b).d < 8)) r += 25; s += Math.min(r, 600) / 130
+        let r = 0; const c = { x: -Math.sin(yaw), y: -Math.cos(yaw) }; while (r < 700 && !W7.some(e => near({ x: x + c.x * r, y: y + c.y * r }, e, 8))) r += 25; s += Math.min(r, 600) / 130
         // A wall close to the lens fills the picture with nothing.
-        for (let q = -3; q <= 3; q++) { const a = yaw + q * half * .3, e = { x: -Math.sin(a), y: -Math.cos(a) }; let t = 0; while (t < 160 && !tall({ x: x + e.x * t, y: y + e.y * t }) && !W.some(g => project({ x: x + e.x * t, y: y + e.y * t }, g.a, g.b).d < g.wall.t / 2 + 2)) t += 20; if (t < 160) s -= (160 - t) / 28 }
+        for (let q = -3; q <= 3; q++) { const a = yaw + q * half * .3, e = { x: -Math.sin(a), y: -Math.cos(a) }; let t = 0; while (t < 160 && !tall({ x: x + e.x * t, y: y + e.y * t }) && !W2.some(g => near({ x: x + e.x * t, y: y + e.y * t }, g, g.wall.t / 2 + 2))) t += 20; if (t < 160) s -= (160 - t) / 28 }
         // So does a long bare wall with nothing standing against it.
-        for (let q = -4; q <= 4; q++) { const a = yaw + q * half * .24, e = { x: -Math.sin(a), y: -Math.cos(a) }; if (see.some(o => o.ok && o.d > o.i.r && Math.abs(Math.atan2(Math.sin(o.a - a), Math.cos(o.a - a))) < Math.atan2(o.i.r, o.d) + .05) || sw.some(o => o.ok && Math.abs(Math.atan2(Math.sin(o.a - a), Math.cos(o.a - a))) < .3)) continue; let t = 0; while (t < 280 && !W.some(g => project({ x: x + e.x * t, y: y + e.y * t }, g.a, g.b).d < g.wall.t / 2 + 6)) t += 35; if (t < 280) s -= 1 }
+        for (let q = -4; q <= 4; q++) { const a = yaw + q * half * .24, e = { x: -Math.sin(a), y: -Math.cos(a) }; if (see.some(o => o.ok && o.d > o.i.r && Math.abs(Math.atan2(Math.sin(o.a - a), Math.cos(o.a - a))) < Math.atan2(o.i.r, o.d) + .05) || sw.some(o => o.ok && Math.abs(Math.atan2(Math.sin(o.a - a), Math.cos(o.a - a))) < .3)) continue; let t = 0; while (t < 280 && !W3.some(g => near({ x: x + e.x * t, y: y + e.y * t }, g, g.wall.t / 2 + 6))) t += 35; if (t < 280) s -= 1 }
         all.push({ s, x, y, yaw })
       }
     }
