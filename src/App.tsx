@@ -38,6 +38,7 @@ import { Steps, useAnswers } from './Steps'
 import { TopPick } from './Top'
 import { topped } from './tops'
 import { Code, Dye, OwnFloor, Typed } from './Own'
+import { COUNTS, count } from './count'
 
 const save = (name: string, data: string | Blob) => { const a = document.createElement('a'); a.href = typeof data === 'string' ? data : URL.createObjectURL(data); a.download = name; a.click() }
 const safe = (n: string) => n.replace(/[^\w\- ]+/g, '').trim() || 'project'
@@ -72,7 +73,7 @@ function Home() {
   const load = () => readAll().then(r => { setDocs(r.docs); setBad(r.bad); setShut(false) }).catch(e => { console.error(e); setDocs([]); setShut(true) })
   // Another tab may have changed a home meanwhile, so the list is read again when this tab is back in front.
   useEffect(() => { load(); addEventListener('focus', load); return () => removeEventListener('focus', load) }, [])
-  const start = (d: Doc) => { open(d); saveDoc(d).catch(() => { useStore.setState({ saved: false }); say(FULL) }) }
+  const start = (d: Doc) => { open(d); count('started-a-home'); saveDoc(d).catch(() => { useStore.setState({ saved: false }); say(FULL) }) }
   const take = async (f?: File) => {
     if (!f) return; setBusy(true)
     try { if (/\.json$/i.test(f.name)) { const d = readDoc(await f.text()); if (docs?.some(x => x.id === d.id)) d.id = uid(); start(d) } else setCrop({ ...(await loadPlan(f)), name: f.name.replace(/\.[^.]+$/, '') }) }
@@ -83,7 +84,7 @@ function Home() {
     <main>
       <section className={'start' + (over ? ' over' : '')}><div><h1>Design your home</h1><p>Start from your own floor plan, or draw one. Then change walls, build carpentry, furnish it and walk through.</p></div>
         <div className="ways"><button disabled={busy} onClick={() => file.current!.click()}><b><I.Upload size={21} strokeWidth={1.6} />{busy ? 'Opening…' : over ? 'Drop it here' : 'Upload floor plan'}</b><span>PDF, JPG or PNG. Its walls, windows, toilets and printed lengths are read for you.</span><UploadPic /></button><button onClick={() => start(newDoc('Untitled home'))}><b><I.PencilRuler size={21} strokeWidth={1.6} />Draw from scratch</b><span>Start with an empty page and draw the walls yourself.</span><DrawPic /></button></div>
-        <small>You can also drop a file here, or open a project you saved. Your plan stays on this device.</small><button className="link more" onClick={() => useMaker.setState({ open: true })}><I.Rotate3d size={16} />Extra: make realistic 360° tours with Blender</button></section>
+        <small>You can also drop a file here, or open a project you saved. Your plan stays on this device.{COUNTS && ' We only count how often Myflat101 is opened and a home is started, nothing about you or your plan.'}</small><button className="link more" onClick={() => useMaker.setState({ open: true })}><I.Rotate3d size={16} />Extra: make realistic 360° tours with Blender</button></section>
       <input ref={file} id="plan-file" type="file" hidden accept=".pdf,image/*,.json" onChange={e => { take(e.target.files?.[0]); e.target.value = '' }} />
       {shut && <section><p className="alert" role="alert">Your saved homes could not be read. They may still be there. Reload this page, and use a normal window, not a private one.</p></section>}
       {(!!docs?.length || !!bad.length) && <section><h2>Your projects</h2><div className="cards">{docs?.map(d => <article key={d.id}><button className="card" onClick={() => open(d)}><Guard instead={<svg className="miniplan" />}><MiniPlan d={d} /></Guard><span><b>{d.name}</b><small>{new Date(d.updated).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</small></span></button><button className="icon" aria-label={'Delete ' + d.name} onClick={() => setAsk(d)}><I.Trash2 size={16} /></button></article>)}{bad.map(d => <article key={d.id}><button className="card" onClick={() => save(safe(d.name) + ' - damaged.json', new Blob([d.raw], { type: 'application/json' }))}><span className="miniplan broken"><I.FileWarning size={34} strokeWidth={1.4} /></span><span><b>{d.name}</b><small>This home is damaged and cannot be opened. Click to save its file.</small></span></button><button className="icon" aria-label={'Delete ' + d.name} onClick={() => setAsk(d)}><I.Trash2 size={16} /></button></article>)}</div></section>}

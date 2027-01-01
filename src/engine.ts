@@ -17,7 +17,8 @@ import { quickShade } from './shade'
 import { build, compact, onModelLoaded, rbox, SIM } from './furniture'
 import { assetUrl } from './files'
 import { panes } from './walls'
-import { grains, meter, plainly, room } from './bounce'
+import { FILM } from './denoise'
+import { grains, meter, plainly, room, baked, develops } from './bounce'
 import { away, Still } from './still'
 import { Fine } from './fine'
 import { PHONE, SMALL } from './tap'
@@ -59,6 +60,7 @@ export class Engine {
   dirty = 3; raf = 0; last = 0; structKey: unknown[] = []; disposed = false; busy = false; framed = ''
   constructor(public el: HTMLElement, public hooks: Hooks) {
     const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
+    r.debug.checkShaderErrors = false // asking would stop the page until every surface is ready
     r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap; r.shadowMap.autoUpdate = false
     if (PHONE) r.capabilities.maxTextureSize = SMALL
     r.toneMapping = TONE; r.setPixelRatio(Math.min(devicePixelRatio, innerWidth < 800 ? 1.5 : 2))
@@ -75,7 +77,10 @@ export class Engine {
     this.ao = new GTAOPass(this.scene, this.camera, 4, 4); this.ao.updateGtaoMaterial({ radius: .45, distanceExponent: 1.4, thickness: 1.2, scale: 1.25, samples: 16 }); this.ao.blendIntensity = .95
     // Corner shading is soft, so on a sharp screen half resolution looks the same and costs a quarter as much.
     const full = this.ao.setSize.bind(this.ao); this.ao.setSize = (w, h) => { const k = w * h > 2.2e6 || this.quality < 1 ? 2 : 1; full(Math.ceil(w / k), Math.ceil(h / k)) }; this.grain = grains(this.ao.gtaoNoiseTexture)
-    this.composer.addPass(this.ao); this.composer.addPass(new OutputPass())
+    this.composer.addPass(this.ao); const last = new OutputPass(), lm = last.material as THREE.RawShaderMaterial; Object.assign(last.uniforms, this.film)
+    // With real light, the moving view is developed like the still picture: the same film, warmth and darker corners, so stopping changes nothing.
+    lm.uniforms = last.uniforms as typeof lm.uniforms; const cut = 'gl_FragColor = texture2D( tDiffuse, vUv );'; if (lm.fragmentShader.includes(cut)) lm.fragmentShader = lm.fragmentShader.replace('void main() {', `uniform float film, ev; uniform vec3 bal; float lum(vec3 c){ return dot(c, vec3(.3,.59,.11)); } ${FILM}\nvoid main() {`).replace(cut, cut + ` if ( film > .5 ) { vec2 q = vUv - .5; gl_FragColor = sRGBTransferOETF( vec4( develop( max( gl_FragColor.rgb, 0. ) * bal ), 1. ) ); gl_FragColor.rgb *= vec3( 1.006, 1., .9865 ) * mix( 1., .86, smoothstep( .45, 1.12, length( q ) * 1.5 ) ); return; }`)
+    this.composer.addPass(last)
     // iPhones and iPads cannot blend between full numbers in a picture and would show black, so they get it in half numbers.
     const whole = r.extensions.has('OES_texture_float_linear'), kind = whole ? THREE.FloatType : THREE.HalfFloatType, fit = (a: Float32Array) => whole ? a : Uint16Array.from(a, THREE.DataUtils.toHalfFloat)
     const L = new HDRLoader(); L.setDataType(THREE.FloatType)
@@ -92,7 +97,7 @@ export class Engine {
     })
     RectAreaLightUniformsLib.init(); for (let i = 0; i < 4; i++) { const l = new THREE.RectAreaLight('#fbfaf6', 0, 1, 1); l.visible = false; this.panes.push(l); s.parent!.add(l) }
     { const b = this.beam; b.castShadow = true; b.shadow.mapSize.set(1024, 1024); b.shadow.camera.near = .3; b.shadow.bias = -.0006; b.shadow.normalBias = .02; b.visible = false; this.scene.add(b, b.target) }
-    onTexture(() => { this.relit = true; this.wake() }); onModelLoaded(m => { for (const [id, e] of this.items) if (DEF[e.it.kind].model === m || SIM[e.it.kind] === m) { this.drop(e.g); this.items.delete(id) } if (this.doc) { this.syncItems(); if (this.only) this.show() } })
+    onTexture(() => { this.relit = true; this.mirrored = ''; this.wake() }); onModelLoaded(m => { this.sets++; for (const [id, e] of this.items) if (DEF[e.it.kind].model === m || SIM[e.it.kind] === m) { this.drop(e.g); this.items.delete(id) } if (this.doc) { this.syncItems(); if (this.only) this.show() } })
     this.sizes = new ResizeObserver(() => this.resize()); this.sizes.observe(el); this.resize(); this.bind(); this.light(); this.loop(0)
   }
   sizes: ResizeObserver
@@ -120,7 +125,7 @@ export class Engine {
   set(doc: Doc, level: number, graph: Graph) {
     const L = doc.levels[level], key = [level, doc.style, doc.patterns, ...doc.levels.flatMap((l, i) => i <= level ? [l.walls, l.openings, l.rooms, l.height, l.faces] : [])]
     const changed = key.length !== this.structKey.length || key.some((k, i) => k !== this.structKey[i])
-    ownFloors(doc.patterns); this.doc = doc; this.level = level; this.graph = graph; this.y0 = this.elev(level)
+    ownFloors(doc.patterns); if (doc !== this.doc) this.sets++; this.doc = doc; this.level = level; this.graph = graph; this.y0 = this.elev(level)
     if (changed) { this.structKey = key; this.buildShell() }
     this.syncItems(); this.show()
     const f = doc.id + level; if (this.framed !== f && L.walls.length) { this.framed = f; this.frame() }
@@ -287,6 +292,7 @@ export class Engine {
     } this.wake()
   }
   // ---------- light
+  film = { film: { value: 0 }, ev: { value: 1 }, bal: { value: new THREE.Vector3(1, 1, 1) } }
   // ---------- what the room itself does to the light, for the walking view
   panes: THREE.RectAreaLight[] = []; relit = true; grain: THREE.Texture[] = []
   /** Part of the light from the main window, as a lamp that casts shadows. Without it furniture seems to float. */
@@ -296,9 +302,12 @@ export class Engine {
   cube?: { t: THREE.WebGLCubeRenderTarget; c: THREE.CubeCamera; p: THREE.PMREMGenerator; out?: THREE.WebGLRenderTarget }
   /** Daylight enters through this room's own windows and fades with distance; walls, floor and furniture then light and reflect one another. */
   relight() {
-    const walk = this.mode === 'walk'; for (const l of [...this.panes, this.beam]) l.visible = walk; if (!walk) room.on.value = 0; if (!walk || !this.env || !this.doc) return
+    const walk = this.mode === 'walk'; if (!walk || !baked.on.value) { for (const l of [...this.panes, this.beam]) l.visible = walk; for (const l of this.lamps) l.visible = true } if (!walk) room.on.value = baked.on.value = 0; if (!walk || !this.env || !this.doc) return
     const eye = { x: this.pos.x * 100, y: this.pos.z * 100 }, f = this.graph.faces.find(f => inside(eye, f.poly)) ?? this.inRoom; if (!this.relit && f === this.inRoom) return
-    this.relit = false; this.inRoom = f; const n = this.night(), W = this.windows(f), mine = W.filter(w => w.same), use = (mine.length ? mine : W.sort((a, b) => a.d - b.d).slice(0, 1)).slice(0, 4)
+    this.relit = false; this.inRoom = f; const real = baked.vol.value && this.litFor === this.here() ? 1 : 0; baked.on.value = real; this.placeLamps(); for (const l of [...this.panes, this.beam, ...this.lamps]) l.visible = !real
+    // The same room in the same light as last time: its reflections are still there.
+    const same = `${this.content()}|${f ? f.label.x + ',' + f.label.y : ''}|${real ? baked.vol.value!.uuid : ''}`; if (real && same === this.mirrored && this.cube?.out) { (glow as THREE.MeshStandardMaterial).emissiveIntensity = 2.6; this.scene.environment = this.cube.out.texture; this.scene.environmentIntensity = lerp(.82, .9, this.night()); room.on.value = f ? 1 : 0; if (!this.film.film.value) this.gain = this.goal = this.film.ev.value; this.film.film.value = 1; this.expose(); this.wake(2); return } this.mirrored = same
+    const n = this.night(), W = this.windows(f), mine = W.filter(w => w.same), use = (mine.length ? mine : W.sort((a, b) => a.d - b.d).slice(0, 1)).slice(0, 4)
     this.panes.forEach((l, i) => { const w = use[i]; l.intensity = w ? (w.same ? 2.2 : .7) * (1 - n) : 0; if (w) { l.position.copy(w.l.position); l.quaternion.copy(w.l.quaternion); l.width = w.l.width; l.height = w.l.height } })
     // A room with a good window of its own is a little warmer and brighter.
     let sunny = false
@@ -306,16 +315,18 @@ export class Engine {
     { const at = f ? use.findIndex(w => w.same && w.l.width * w.l.height > .8 && inside({ x: w.l.position.x * 100, y: w.l.position.z * 100 }, f.poly)) : -1, w = this.pane = this.panes[at] as THREE.RectAreaLight | undefined, b = this.beam; sunny = !!w; for (const l of [b, ...this.panes]) l.color.set(w ? '#fff3e2' : '#fbfaf6'); b.intensity = 0; if (w) { const k = .55; b.intensity = w.intensity * k * w.width * w.height; w.intensity *= 1 - k; b.position.copy(w.position); b.target.position.copy(w.position).add(new THREE.Vector3(0, 0, -1).applyQuaternion(w.quaternion)); b.target.updateMatrixWorld() }
       // A part of the home with no window, or a tiny one, gets its soft light from above, so things still stand on the floor.
       else if (f) { const o = this.pane = new THREE.RectAreaLight('#fbfaf6', 0, 1.4, 1.4); o.position.set(f.label.x / 100, this.y0 + this.doc.levels[this.level].height / 100 - .12, f.label.y / 100); o.rotation.x = -Math.PI / 2; b.intensity = 5 * (1 - n); b.position.copy(o.position); b.target.position.copy(o.position).y -= 1; b.target.updateMatrixWorld() }
+      if (real) { for (const l of [b, ...this.panes, ...this.lamps]) l.intensity = 0; (glow as THREE.MeshStandardMaterial).emissiveIntensity = 2.6 }
       this.renderer.shadowMap.needsUpdate = true }
-    if (!this.cube) { const t = new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }); this.cube = { t, c: new THREE.CubeCamera(.05, 60, t), p: new THREE.PMREMGenerator(this.renderer) } }
-    const { t, c, p } = this.cube, at = f?.label ?? eye, day = lerp(.42, .07, n), hide = [this.outline, this.rulers, this.ground], vis = hide.map(o => o.visible); c.position.set(at.x / 100, this.y0 + 1.35, at.y / 100); hide.forEach(o => { o.visible = false })
+    const { t, c, p } = this.mirror(), at = f?.label ?? eye, day = lerp(.42, .07, n), hide = [this.outline, this.rulers, this.ground], vis = hide.map(o => o.visible); c.position.set(at.x / 100, this.y0 + 1.35, at.y / 100); hide.forEach(o => { o.visible = false })
     this.scene.environment = this.env; this.scene.environmentIntensity = day
     const box = f ? extent(f.poly) : null; room.on.value = 0; room.eye.value.copy(c.position); if (box) { const H = this.doc.levels[this.level].height / 100; room.lo.value.set(box.x0 / 100, this.y0, box.y0 / 100); room.hi.value.set(box.x1 / 100, this.y0 + H, box.y1 / 100) }
     // Twice, so light that has already bounced once bounces again.
-    for (let i = 0; i < 2; i++) { room.on.value = i && box ? 1 : 0; c.update(this.renderer, this.scene); const o = p.fromCubemap(t.texture); this.cube.out?.dispose(); this.cube.out = o; this.scene.environment = o.texture; this.scene.environmentIntensity = lerp(.82, .9, n) }
-    room.on.value = box ? 1 : 0; this.goal = clamp(Math.pow(lerp(sunny ? .64 : .52, .3, n) / meter(this.renderer, t), .6), .85, 2.8); this.wake(4)
+    for (let i = 0; i < 2; i++) { room.on.value = i && box ? 1 : 0; c.update(this.renderer, this.scene); const o = p.fromCubemap(t.texture); this.cube!.out?.dispose(); this.cube!.out = o; this.scene.environment = o.texture; this.scene.environmentIntensity = lerp(.82, .9, n) }
+    room.on.value = box ? 1 : 0; const was = this.film.film.value; this.film.film.value = real; if (real) { const d = develops(this.renderer, t, 1 - n); this.film.bal.value.copy(d.bal); this.goal = d.ev; if (!was) this.gain = d.ev } else { if (was) this.gain = 1; this.goal = clamp(Math.pow(lerp(sunny ? .64 : .52, .3, n) / meter(this.renderer, t), .6), lerp(.85, .35, n), 2.8) } this.expose(); this.wake(4)
     hide.forEach((o, i) => { o.visible = vis[i] })
   }
+  mirrored = ''
+  mirror() { if (!this.cube) { const t = new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }); this.cube = { t, c: new THREE.CubeCamera(.05, 60, t), p: new THREE.PMREMGenerator(this.renderer) } } return this.cube! }
   /** Every window as a panel of light, and whether it belongs to the area being looked at. */
   windows(here?: Graph['faces'][number]) {
     const L = this.doc.levels[this.level], day = 1 - this.night(), eye = here?.label ?? { x: 0, y: 0 }, all: { l: THREE.RectAreaLight; d: number; same: boolean }[] = [], zone = new Set([here])
@@ -341,20 +352,21 @@ export class Engine {
     ;(glow as THREE.MeshStandardMaterial).emissiveIntensity = on * 2.6
   }
   night() { return clamp((this.hour - 17.2) / 1.6, this.hour < 7.3 ? clamp((7.6 - this.hour) / .8, 0, 1) : 0, 1) }
+  shine(walk: boolean) { const el = Math.sin(((this.hour - 7) / 12) * Math.PI) * 68; this.sun.color.copy(C('#ff9d5c').lerp(C(walk ? '#ffffff' : '#fff3e4'), clamp(el / 38, 0, 1))); this.sun.intensity = clamp(el / 14, 0, 1) * (walk ? 5.5 : 3.2) }
   light() {
     const h = this.hour, el = Math.sin(((h - 7) / 12) * Math.PI) * 68, a = ((this.sunDir + (h - 12) * 9) * Math.PI) / 180, e = (Math.max(el, 3) * Math.PI) / 180
     const c = this.doc ? bounds(this.doc.levels[this.level]) : { x0: 0, y0: 0, x1: 1000, y1: 800 }, cx = (c.x0 + c.x1) / 200, cz = (c.y0 + c.y1) / 200, R = Math.hypot(c.x1 - c.x0, c.y1 - c.y0) / 200 + 1.5
     this.sun.target.position.set(cx, this.y0, cz); this.sun.position.set(cx + Math.sin(a) * Math.cos(e) * 25, this.y0 + Math.sin(e) * 25, cz + Math.cos(a) * Math.cos(e) * 25)
     const s = this.sun.shadow.camera; Object.assign(s, { left: -R, right: R, top: R, bottom: -R, near: 1, far: 60 }); s.updateProjectionMatrix()
     const day = clamp(el / 14, 0, 1), n = this.night(), walk = this.mode === 'walk'
-    this.sun.color.copy(C('#ff9d5c').lerp(C(walk ? '#ffffff' : '#fff3e4'), clamp(el / 38, 0, 1))); this.sun.intensity = day * (walk ? 5.5 : 3.2)
+    this.shine(walk)
     this.scene.environmentIntensity = lerp(walk ? .82 : 1.22, walk ? .07 : .15, n); if (!walk && this.env) this.scene.environment = this.env
     this.base = walk ? lerp(1.08, .62, n) : lerp(.84, .98, n)
     if (walk && this.sky) this.scene.background = this.sky; else this.scene.background = C('#efede9').multiplyScalar(1.17).lerp(C('#30343d'), n * .97)
     this.expose(); this.placeLamps(); this.shadow()
   }
   /** Opens up in a dim room, as eyes do. The view outside brightens less than the room. */
-  expose() { const walk = this.mode === 'walk', g = walk ? this.gain : 1; this.renderer.toneMappingExposure = this.base * g; this.scene.backgroundIntensity = lerp(1.1, .025, this.night()) / Math.pow(g, .6) }
+  expose() { const walk = this.mode === 'walk'; if (!walk) this.film.film.value = 0; if (this.film.film.value) { this.film.ev.value = this.gain; this.renderer.toneMappingExposure = 1; const d = 1 - this.night(); this.scene.backgroundIntensity = lerp(1.1, .025, 1 - d) * lerp(1, 3.6, d); this.ao.blendIntensity = .55; return } if (walk) this.ao.blendIntensity = .75; const g = walk ? this.gain : 1; this.renderer.toneMappingExposure = this.base * g; this.scene.backgroundIntensity = lerp(1.1, .025, this.night()) / Math.pow(g, .6) }
   // ---------- cameras
   frame() {
     const b = this.only ? extent(this.only.poly) : bounds(this.doc.levels[this.level]), cx = (b.x0 + b.x1) / 200, cz = (b.y0 + b.y1) / 200, pts = this.only?.poly ?? this.doc.levels[this.level].walls.flatMap(w => [w.a, w.b]), wide = this.el.clientWidth > 900 && this.roomy ? .62 : .9
@@ -381,16 +393,19 @@ export class Engine {
   }
   setMode(m: 'orbit' | 'walk') {
     if (m === this.mode) return
-    this.mode = m; this.keys.clear(); this.orbit.enabled = m === 'orbit'; this.camera.fov = m === 'walk' ? this.camera.aspect < 1 ? 76 : 66 : 38; this.camera.near = m === 'walk' ? .04 : .1; this.camera.updateProjectionMatrix()
+    this.mode = m; this.keys.clear(); this.orbit.enabled = m === 'orbit'; this.camera.fov = m === 'walk' ? this.camera.aspect < 1 ? 88 : 76 : 38; this.camera.near = m === 'walk' ? .04 : .1; this.camera.updateProjectionMatrix()
     this.path = []; this.showSpot(null); if (m === 'walk') { (document.activeElement as HTMLElement | null)?.blur?.(); this.enter(this.graph.faces.find(f => f.room && f.room.id === this.focusId)) } else this.frame()
+    if (m === 'orbit') { this.unveil(); this.quick() }
+    if (m === 'walk' && this.real?.key === this.content()) this.real.keep = true
     this.show()
-    this.ao.updateGtaoMaterial({ radius: m === 'walk' ? .4 : .45, thickness: m === 'walk' ? .6 : 1.2 }); this.ao.blendIntensity = m === 'walk' ? .75 : .95; this.mark(); this.light()
+    this.ao.updateGtaoMaterial({ radius: m === 'walk' ? .4 : .45, thickness: m === 'walk' ? .6 : 1.2 }); this.ao.blendIntensity = m === 'walk' ? .75 : .95; this.mark(); this.light(); if (this.real?.keep) { this.real.keep = false; this.real.made = this.version; if (this.real.bakeFor >= 0) this.real.bakeFor = this.version }
   }
   /** Everything that really stands there, leaving out dividing lines. */
   get solids() { return this.graph.edges.filter(e => !e.wall.open) }
+  first() { return this.graph.faces.find(f => f.room?.type === 'living') ?? [...this.graph.faces].sort((a, b) => b.area - a.area)[0] }
   /** Walks in where a photographer would stand: the same clear corner that photos use, at eye height. */
   enter(face?: Graph['faces'][number]) {
-    const f = face ?? this.graph.faces.find(f => f.room?.type === 'living') ?? [...this.graph.faces].sort((a, b) => b.area - a.area)[0]; if (!f) return this.jump({ x: 0, y: 0 })
+    const f = face ?? this.first(); if (!f) return this.jump({ x: 0, y: 0 })
     const best = this.picks(f).find(p => !this.blocked(p.x / 100, p.y / 100)); if (!best) return this.jump(f.label); this.jump(best, best.yaw); this.pitch = -.12
   }
   /** Stands at a point, facing the longest clear view. */
@@ -552,12 +567,13 @@ export class Engine {
     if (this.busy || !this.doc) { this.real?.hide(); return }
     if (this.mode === 'walk') this.step(dt); else { this.turn(dt); this.orbit.update() }
     if (this.mode === 'walk' && Math.abs(this.goal - this.gain) > .01) { this.gain = lerp(this.goal, this.gain, Math.exp(-dt * 7)); this.expose(); this.wake() }
-    if (this.dirty > 0 && this.real && (this.mode !== 'walk' || this.seenAt !== this.version || !this.camera.matrixWorld.equals(this.seen))) this.real.hide()
+    if (this.dirty > 0 && this.real && (this.mode !== 'walk' || this.seenAt !== this.version || !this.camera.matrixWorld.equals(this.seen))) { this.real.hide(); this.unveil() }
     // Real light holds a lot of memory, so it is let go half a minute after leaving the inside view.
     if (this.mode === 'walk') this.away = t; else if (this.real && (t - this.away > (PHONE ? 4000 : 30000))) { this.real.dispose(); this.real = undefined }
     if (this.dirty > 0) { this.dirty--; this.seenAt = this.version; this.seen.copy(this.camera.matrixWorld); this.ceilings.visible = this.mode === 'walk'; this.ground.visible = this.mode === 'orbit'; this.ground.position.y = -.13; for (const e of this.items.values()) if (['ceiling', 'fan', 'barlight'].includes(e.it.kind)) e.g.visible = this.mode === 'walk' || e.it.id === this.sel && this.has(e); this.cut(); this.pace(t); if (this.shade && (this.drawn++ % 3 === 0 || this.dirty < 2)) { this.renderer.shadowMap.needsUpdate = true; this.shade = false } this.relight(); this.composer.render(); this.still = 0; if (this.fine) { this.fine = 0; this.shade = true } }
     else if (this.quality < 1) { if (++this.still > 12) { this.quality = 1; this.slow = 0; this.weak = true; this.resize() } } // sharp again once you stop
     else if (++this.still > 5 && this.fine < (this.weak ? 10 : 24)) this.refine()
+    else if (this.still === 75 && this.mode === 'orbit' && !this.weak) { if (away()) this.still = 60; else void this.ahead() }
     else if (this.still === 32 && this.mode === 'walk' && !this.weak) if (away()) this.still = 31; else { this.real ??= new Still(this); void this.real.start() }
   }
   // ---------- pointer
@@ -603,7 +619,7 @@ export class Engine {
       if (!q.go && e.target === c) this.hooks.select(this.pick(e.clientX, e.clientY)); else if (q.slab) { if (q.go) this.hooks.slideEnd() } else if (q.id && !this.orbit.enabled) this.hooks.dragEnd()
       this.orbit.enabled = this.mode === 'orbit'
     })
-    on(c, 'wheel', (e: WheelEvent) => { if (this.mode === 'walk') { e.preventDefault(); this.camera.fov = clamp(this.camera.fov + e.deltaY * .03, 35, 80); this.camera.updateProjectionMatrix(); this.wake() } }, { passive: false })
+    on(c, 'wheel', (e: WheelEvent) => { if (this.mode === 'walk') { e.preventDefault(); this.camera.fov = clamp(this.camera.fov + e.deltaY * .03, 35, 92); this.camera.updateProjectionMatrix(); this.wake() } }, { passive: false })
     const typing = (e: KeyboardEvent) => /INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName) && !/range|checkbox/.test((e.target as HTMLInputElement).type)
     on(window, 'keydown', (e: KeyboardEvent) => { const k = e.key.toLowerCase(); if (this.mode === 'walk' && !typing(e) && !e.metaKey && !e.ctrlKey && ['w', 'a', 's', 'd', 'shift', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) { e.preventDefault(); this.keys.add(k) } else if (this.mode === 'orbit' && !this.sel && !this.busy && !/INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName) && !e.metaKey && !e.ctrlKey && k.startsWith('arrow') && !document.querySelector('dialog[open]')) { e.preventDefault(); this.keys.add(k) } })
     if (PHONE) on(document, 'visibilitychange', () => { if (document.hidden) this.dim() })
@@ -645,10 +661,54 @@ export class Engine {
     if (here) { const q = here.label, r = Math.min(...this.graph.edges.map(e => project(q, e.a, e.b).d)) / 100, f = new THREE.RectAreaLight('#fcf8f2', .55 * day, r * 1.5, r * 1.5); f.position.set(q.x / 100, this.y0 + L.height / 100 - .08, q.y / 100); f.rotation.x = -Math.PI / 2; scene.add(f) }
     return all.length > 0
   }
+  /** Every window and lamp of this floor, for light that is worked out once and kept while walking. */
+  household() {
+    const s = new THREE.Scene(), day = 1 - this.night(), H = this.doc.levels[this.level].height / 100; if (day >= .05) { for (const w of this.windows()) s.add(w.l)
+      for (const g of this.graph.faces) { if (!g.room) continue; const q = g.label, r = Math.min(...this.graph.edges.map(e => project(q, e.a, e.b).d)) / 100, f = new THREE.RectAreaLight('#fcf8f2', .55 * day, r * 1.5, r * 1.5); f.position.set(q.x / 100, this.y0 + H - .08, q.y / 100); f.rotation.x = -Math.PI / 2; s.add(f) } }
+    this.fittings(s, true); if (this.sun.intensity > .01) { const k = this.sun.clone(); k.target = this.sun.target.clone(); k.target.updateMatrixWorld(); s.add(k) } const b = bounds(this.doc.levels[this.level]); return { lamps: [...s.children] as THREE.Light[], at: { x0: b.x0 / 100, z0: b.y0 / 100, x1: b.x1 / 100, z1: b.y1 / 100, y0: this.y0, H }, zone: (x: number, z: number) => this.graph.faces.findIndex(f => inside({ x: x * 100, y: z * 100 }, f.poly)) }
+  }
+  /** Which floor and hour the kept light belongs to. It stays through small changes, and goes when the light itself would be wrong. */
+  litFor = ''; here() { return `${this.doc?.id}|${this.level}|${this.hour}|${this.sunDir}` }
+  litDoc?: Doc; veil?: HTMLCanvasElement
+  /** Walking light is ready. The first time, the old look fades away over it. */
+  lit() {
+    const first = !baked.on.value || this.litDoc !== this.doc; this.litFor = this.here(); this.litDoc = this.doc; this.relit = true; this.wake(3); if (!first || this.mode !== 'walk') return
+    this.unveil(); const c = this.renderer.domElement, v = this.veil = document.createElement('canvas'); v.width = c.width; v.height = c.height; v.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;transition:opacity .8s'; v.setAttribute('aria-hidden', 'true')
+    this.composer.render(); v.getContext('2d')!.drawImage(c, 0, 0); c.after(v); requestAnimationFrame(() => requestAnimationFrame(() => { v.style.opacity = '0' })); setTimeout(() => { if (this.veil === v) this.unveil() }, 950)
+  }
+  /** Real light needs none of the stand-in lamps, which makes every step cheaper. The simpler surfaces are got ready in the background first. */
+  async simpler(gone: () => boolean) {
+    const r = this.renderer, all = [...this.panes, this.beam, ...this.lamps], parts = [...this.shell.children, ...this.things.children, ...this.ceilings.children], wait: Promise<unknown>[] = []; if (baked.on.value) return
+    // Once for the sky's reflections and once for the room's own, since those come as differently sized pictures.
+    const m = this.mirror(); m.out ??= m.p.fromCubemap(m.t.texture); const envs = [m.out.texture, this.env ?? null], n = parts.length
+    for (let i = 0; i < n * 2 && !gone();) { const t = performance.now(), was = all.map(l => l.visible), env = this.scene.environment; all.forEach(l => { l.visible = false }); r.setRenderTarget(this.composer.readBuffer)
+      try { while (i < n * 2 && performance.now() - t < 7) { this.scene.environment = envs[i < n ? 0 : 1]; wait.push(r.compileAsync(parts[i++ % n], this.camera, this.scene).catch(() => {})) } } finally { this.scene.environment = env; r.setRenderTarget(null); all.forEach((l, k) => { l.visible = was[k] }) } await new Promise(q => setTimeout(q, 6)) }
+    await Promise.all(wait)
+  }
+  /** Changes whenever the home, the floor or the hour does, but not with the way it is looked at. */
+  sets = 0; content() { return this.here() + '|' + this.sets }
+  /** Does something with the home as it stands when walked in, whatever is hidden in the view from above. */
+  within<T>(f: () => T): T {
+    if (this.mode === 'walk') return f(); const old: [THREE.Object3D, boolean][] = [], set = (o: THREE.Object3D, v: boolean) => { old.push([o, o.visible]); o.visible = v }
+    for (const o of this.shell.children) set(o, true); for (const w of this.walls) { set(w.g, true); if (w.s) set(w.s, false) } for (const e of this.items.values()) set(e.g, true); set(this.ceilings, true); this.mode = 'walk'; this.shine(true)
+    try { return f() } finally { this.mode = 'orbit'; this.shine(false); for (const [o, v] of old.reverse()) o.visible = v }
+  }
+  /** While the home is only being looked at from above, the walk is got ready: where to stand, and the light. Then going in is instant. */
+  async ahead() {
+    const d = this.doc, gone = () => this.disposed || this.doc !== d || this.mode !== 'orbit' || this.dirty > 0, f = this.graph.faces.find(f => f.room && f.room.id === this.focusId) ?? this.first(); if (!f) return
+    await this.scout(f, gone); if (gone() || PHONE) return; this.away = this.last; this.real ??= new Still(this); await this.real.start(true); if (gone() || this.litDoc !== d || this.litFor !== this.here()) return
+    if (this.mirrored.startsWith(this.content() + '|')) return
+    // The first room's reflections too, seen from where the walk will begin.
+    const at = this.pos.clone(), p = this.picks(f)[0]; if (p) this.pos.set(p.x / 100, this.y0 + 1.55, p.y / 100)
+    this.within(() => { this.relit = true; this.relight() }); this.pos.copy(at); this.quick(); room.on.value = 0; this.scene.environment = this.env ?? null; this.scene.environmentIntensity = lerp(1.22, .15, this.night())
+  }
+  unveil() { this.veil?.remove(); this.veil = undefined }
+  /** Back to the quick light, for pictures that bring their own. */
+  quick() { baked.on.value = this.film.film.value = 0; for (const l of this.lamps) l.visible = true; this.placeLamps(); this.expose() }
   /** Real light from every fitting near the camera, as soft glowing panels the size of the fitting. */
-  fittings(scene: THREE.Scene) {
+  fittings(scene: THREE.Scene, all = false) {
     const c = this.camera.position, panel = (x: number, y: number, z: number, w: number, d: number, power: number, up = false, col = '#ffead4') => { const l = new THREE.RectAreaLight(col, power / (w * d), w, d); l.position.set(x, y, z); l.rotation.x = up ? Math.PI / 2 : -Math.PI / 2; return l }
-    const near = [...this.items.values()].filter(e => DEF[e.it.kind].lamp && e.level === this.level).map(e => ({ e, d: Math.hypot(e.it.x / 100 - c.x, e.it.y / 100 - c.z) })).filter(o => o.d < 9).sort((a, b) => a.d - b.d).slice(0, 10)
+    const near = [...this.items.values()].filter(e => DEF[e.it.kind].lamp && e.level === this.level).map(e => ({ e, d: Math.hypot(e.it.x / 100 - c.x, e.it.y / 100 - c.z) })).filter(o => all || o.d < 9).sort((a, b) => a.d - b.d).slice(0, all ? 24 : 10)
     for (const { e } of near) { const i = e.it, x = i.x / 100, z = i.y / 100, y = e.g.position.y - .002, h = i.h / 100
       if (i.kind === 'ceiling') scene.add(panel(x, y - .02, z, .4, .4, 4.2)); else if (i.kind === 'fan') scene.add(panel(x, y - .03, z, .2, .2, 3.4))
       else if (i.kind === 'barlight') { const l = panel(x, y - .004, z, i.w / 100, .03, 3); l.rotateZ((-i.rot * Math.PI) / 180); scene.add(l) }
@@ -658,7 +718,7 @@ export class Engine {
       else if (i.kind === 'floorlampT') { const a = i.rot * Math.PI / 180, W = i.w / 35, D = i.d / 25, T = i.h / 167; for (const [u, v, q] of [[.14, .06, 1.52], [-.14, .05, 1.19]]) scene.add(panel(x + Math.cos(a) * u * W - Math.sin(a) * v * D, y + q * T, z + Math.sin(a) * u * W + Math.cos(a) * v * D, .1, .1, .8)) }
       else if (i.kind === 'tablelamp' || i.kind === 'tablelampC') scene.add(panel(x, y + h * .5, z, .2, .2, .45), panel(x, y + h, z, .16, .16, .5, true)) }
     // Hidden strips shine up from behind the edge of a lowered ceiling.
-    const H = this.doc.levels[this.level].height; for (const f of this.graph.faces) { const s = Math.hypot(f.label.x / 100 - c.x, f.label.y / 100 - c.z) < 9 && lowered(this.graph, f, H); if (s) for (const e of s.lights) { const w = dist(e.a, e.b) / 100 - .04; if (w < .2) continue; const l = new THREE.RectAreaLight('#ffdcae', 1.5 * w / (w * .04), w, .04), u = new THREE.Vector3(e.b.x - e.a.x, 0, e.b.y - e.a.y).normalize(), d = new THREE.Vector3(0, -1, 0); l.position.set((e.a.x + e.b.x) / 200 + e.n.x * .04, this.y0 + (H - s.drop) / 100 + .035, (e.a.y + e.b.y) / 200 + e.n.y * .04); l.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(u, d.clone().cross(u), d)); scene.add(l) } }
+    const H = this.doc.levels[this.level].height; for (const f of this.graph.faces) { const s = (all || Math.hypot(f.label.x / 100 - c.x, f.label.y / 100 - c.z) < 9) && lowered(this.graph, f, H); if (s) for (const e of s.lights) { const w = dist(e.a, e.b) / 100 - .04; if (w < .2) continue; const l = new THREE.RectAreaLight('#ffdcae', 1.5 * w / (w * .04), w, .04), u = new THREE.Vector3(e.b.x - e.a.x, 0, e.b.y - e.a.y).normalize(), d = new THREE.Vector3(0, -1, 0); l.position.set((e.a.x + e.b.x) / 200 + e.n.x * .04, this.y0 + (H - s.drop) / 100 + .035, (e.a.y + e.b.y) / 200 + e.n.y * .04); l.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(u, d.clone().cross(u), d)); scene.add(l) } }
   }
   /** Stands where a photographer would: a clear corner, camera at chest height and dead level, with the most furniture and a window in view. */
   shoot(id: string, angle = 0) {
@@ -667,8 +727,10 @@ export class Engine {
     this.path = []; this.pos.set(best.x / 100, this.y0 + 1.2, best.y / 100); this.yaw = best.yaw; this.pitch = 0; this.camera.aspect = 1.5; this.camera.fov = 2 * Math.atan(Math.tan(half) / 1.5) * 180 / Math.PI; this.camera.updateProjectionMatrix(); this.step(0); this.wake(4); return picks.length
   }
   /** The best places to stand in a room, worked out once until the home changes. */
-  private picks(f: Graph['faces'][number]) { const L = this.doc.levels[this.level], known = SPOTS.get(L) ?? SPOTS.set(L, new Map()).get(L)!, id = f.room?.id ?? ''; let p = known.get(id); if (!p) { p = this.spots(f, HALF); if (id) known.set(id, p) } return p }
-  private spots(f: Graph['faces'][number], half: number): Spot[] {
+  private picks(f: Graph['faces'][number]) { const L = this.doc.levels[this.level], known = SPOTS.get(L) ?? SPOTS.set(L, new Map()).get(L)!, id = f.room?.id ?? ''; let p = known.get(id); if (!p) { const g = this.spots(f, HALF); let n = g.next(); while (!n.done) n = g.next(); p = n.value; if (id) known.set(id, p) } return p }
+  /** Finds them a little at a time, before anybody asks. */
+  private async scout(f: Graph['faces'][number], gone: () => boolean) { const L = this.doc.levels[this.level], id = f.room?.id ?? '', known = SPOTS.get(L) ?? SPOTS.set(L, new Map()).get(L)!; if (!id || known.has(id)) return; const g = this.spots(f, HALF); let t = performance.now(); for (;;) { const n = g.next(); if (n.done) { known.set(id, n.value); return } if (performance.now() - t > 7) { await new Promise(q => setTimeout(q, 4)); if (gone()) return; t = performance.now() } } }
+  private *spots(f: Graph['faces'][number], half: number): Generator<undefined, Spot[]> {
     const L = this.doc.levels[this.level], things = this.solid(), W = this.solids, xs = f.poly.map(p => p.x), ys = f.poly.map(p => p.y), wide = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys))
     const clear = (a: Pt, b: Pt, upto = .92) => { const n = Math.max(2, Math.ceil(dist(a, b) / 12)); for (let i = 1; i < n * upto; i++) { const p = { x: a.x + (b.x - a.x) * i / n, y: a.y + (b.y - a.y) * i / n }; if (W.some(e => near(p, e, 5))) return false } return true }
     const its = L.items.filter(i => inside(i, f.poly) && !DEF[i.kind].flat && i.elev < 230 && i.kind !== 'curtain').map(i => ({ p: { x: i.x, y: i.y }, r: Math.max(i.w, i.d) / 2, tall: i.elev < 100 && i.elev + i.h > 95, v: /sofa|bed|table$|tableR|coffee|tvunit|my_|base|hob|vanity/.test(i.kind) ? 3 : i.elev || i.w * i.d < 1500 ? .5 : 1.4 }))
@@ -695,6 +757,7 @@ export class Engine {
         for (let q = -4; q <= 4; q++) { const a = yaw + q * half * .24, e = { x: -Math.sin(a), y: -Math.cos(a) }; if (see.some(o => o.ok && o.d > o.i.r && Math.abs(Math.atan2(Math.sin(o.a - a), Math.cos(o.a - a))) < Math.atan2(o.i.r, o.d) + .05) || sw.some(o => o.ok && Math.abs(Math.atan2(Math.sin(o.a - a), Math.cos(o.a - a))) < .3)) continue; let t = 0; while (t < 280 && !W3.some(g => near({ x: x + e.x * t, y: y + e.y * t }, g, g.wall.t / 2 + 6))) t += 35; if (t < 280) s -= 1 }
         all.push({ s, x, y, yaw })
       }
+      yield
     }
     // The best view, then ones that look properly different.
     all.sort((a, b) => b.s - a.s); const picks: Spot[] = []; for (const c of all) { if (picks.length > 3 || picks.length && c.s < all[0].s - 14) break; if (picks.every(q => dist(q, c) > 160 || Math.abs(Math.atan2(Math.sin(q.yaw - c.yaw), Math.cos(q.yaw - c.yaw))) > .75)) picks.push(c) }
@@ -772,7 +835,7 @@ export class Engine {
   async photo(width: number, samples: number, onProgress: (n: number, url?: string) => void, stop: () => boolean, lamps = true, aspect?: number, warm = .3) {
     const [{ WebGLPathTracer }, { sorter }] = await Promise.all([import('three-gpu-pathtracer'), import('./sort')]); if (PHONE) this.dim()
     if (this.mode === 'walk') this.step(0); if (aspect) { this.camera.aspect = aspect; this.camera.updateProjectionMatrix() } this.camera.updateMatrixWorld()
-    const open = this.gain; this.gain = 1; this.expose()
+    const open = this.gain; this.gain = 1; this.unveil(); this.quick()
     const r = this.renderer, pr = r.getPixelRatio(), exp = r.toneMappingExposure, walk = this.mode === 'walk', breath = () => new Promise<void>(q => setTimeout(q, 30)); this.busy = true; await breath(); const skip = walk ? this.unseen() : []; for (const e of skip) e.g.visible = false; let scene: THREE.Scene; try { scene = this.flatten() } finally { for (const e of skip) e.g.visible = true } const pt = new WebGLPathTracer(r); quickShade(pt)
     let dn: Denoiser | null = null, fine: Fine | null = null; await breath(); const lit = walk && this.portals(scene); if (walk && lamps) { for (const l of [...scene.children]) if ((l as THREE.PointLight).isPointLight) scene.remove(l); this.fittings(scene); glow.emissiveIntensity = 3.2 }
     // Rooms are lit by real bounces here, so expose for the window light instead of the flat fill.
