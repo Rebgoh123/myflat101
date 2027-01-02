@@ -141,7 +141,7 @@ export function PlanFile({ file, id, done }: { file: RefObject<HTMLInputElement 
 }
 export function Modal({ title, close, children, wide }: { title: string; close: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null); useEffect(() => { ref.current!.showModal() }, [])
-  return <dialog ref={ref} className={wide ? 'wide' : ''} onCancel={e => { e.preventDefault(); close() }}><header><h2>{title}</h2><button className="icon" aria-label="Close" onClick={close}><I.X size={18} /></button></header>{children}</dialog>
+  return <dialog ref={ref} className={wide ? 'wide' : ''} onCancel={e => { /* one window may stand on another: only the front one closes */ e.stopPropagation(); if (e.target !== e.currentTarget) return; e.preventDefault(); close() }}><header><h2>{title}</h2><button className="icon" aria-label="Close" onClick={close}><I.X size={18} /></button></header>{children}</dialog>
 }
 
 function Editor() {
