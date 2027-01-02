@@ -1,5 +1,5 @@
 import { DEF, nameOf } from './catalog'
-import { corners, dist, faceAt, inside, overlap, type Graph, type Item, type Level, type Pt, type Rect } from './model'
+import { asRect, corners, faceAt, inside, overlap, placed, type Graph, type Item, type Level, type Pt, type Rect } from './model'
 
 type Dir = 'front' | 'back' | 'left' | 'right'
 /** One free stretch beside a piece: from its edge to the first thing in the way. Left and right are as you face the piece. */
@@ -23,7 +23,7 @@ const turn = (i: { rot: number }) => { const a = (i.rot * Math.PI) / 180; return
 const world = (i: Rect, x: number, y: number): Pt => { const { c, s } = turn(i); return { x: i.x + x * c - y * s, y: i.y + x * s + y * c } }
 /** The parts of a piece as turned rectangles on the plan. */
 export const footprint = (i: Shape & Rect): Rect[] => covers(i).map(([x0, y0, x1, y1]) => ({ ...world(i, (x0 + x1) / 2, (y0 + y1) / 2), w: x1 - x0, d: y1 - y0, rot: i.rot }))
-const wallRect = (w: Level['walls'][number]): Rect => ({ x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2, w: dist(w.a, w.b), d: w.t, rot: (Math.atan2(w.b.y - w.a.y, w.b.x - w.a.x) * 180) / Math.PI })
+const wallRect = (w: Level['walls'][number]) => asRect(w, w.t)
 /** Things standing on the floor. Rugs, lights, curtains and whatever stands on a table are not in the way. */
 const stands = (i: Item) => { const d = DEF[i.kind]; return !!d && i.kind !== 'patch' && !d.flat && d.lamp !== 1 && !d.mount && i.elev < 20 && i.kind !== 'curtain' && i.kind !== 'blind' }
 
@@ -51,8 +51,8 @@ export function around(L: Level, it: Item): Room[] {
 function doors(L: Level, parts: Rect[]) {
   const hit: ('swing' | 'way')[] = []
   for (const o of L.openings) {
-    if (o.kind !== 'door' && o.kind !== 'sliding' && o.kind !== 'gap' || o.closed) continue; const w = L.walls.find(w => w.id === o.wall); if (!w) continue
-    const n = dist(w.a, w.b) || 1, r = { x: (w.b.x - w.a.x) / n, y: (w.b.y - w.a.y) / n }, m = { x: w.a.x + r.x * o.at, y: w.a.y + r.y * o.at }, on = (x: number, y: number) => ({ x: m.x + r.x * x - r.y * y, y: m.y + r.y * x + r.x * y }), rot = (Math.atan2(r.y, r.x) * 180) / Math.PI
+    if (o.kind !== 'door' && o.kind !== 'sliding' && o.kind !== 'gap' || o.closed) continue; const P = placed(L, o); if (!P) continue
+    const { w, u: r, c: m } = P, on = (x: number, y: number) => ({ x: m.x + r.x * x - r.y * y, y: m.y + r.y * x + r.x * y }), rot = (Math.atan2(r.y, r.x) * 180) / Math.PI
     if (o.kind === 'door') { const f = o.flip ? -1 : 1, h = o.hinge ? 1 : -1; let bad = false; for (let a = 5; a < o.w - 2 && !bad; a += 5) for (let b = 5; b < o.w - 2 && !bad; b += 5) if (a * a + b * b < (o.w - 3) ** 2) { const p = on(h * (o.w / 2 - a), f * (w.t / 2 + b)); bad = parts.some(q => { const { c, s } = turn(q), x = p.x - q.x, y = p.y - q.y; return Math.abs(x * c + y * s) < q.w / 2 - 1 && Math.abs(y * c - x * s) < q.d / 2 - 1 }) } if (bad) { hit.push('swing'); continue } }
     for (const k of [1, -1]) { const p = on(0, k * (w.t / 2 + 25)); if (parts.some(q => overlap({ ...p, w: o.w - 16, d: 50, rot }, q, -1))) { hit.push('way'); break } }
   }
@@ -77,7 +77,7 @@ export function judge(L: Level, g: Graph, it: Item): Verdict {
     if (TABLE.includes(it.kind)) { const t = rooms.filter(r => r.cm > 3 && r.cm < 75 && !(r.item && SEAT.includes(r.item.kind))); if (t.length) tight.push(`${cm(Math.min(...t.map(r => r.cm)))} on one side. Chairs need about 75 cm.`) }
     else if (!CLOSE.includes(it.kind)) { const t = rooms.filter(r => r.dir === 'front' && r.cm < (r.item && CLOSE.includes(r.item.kind) ? 30 : 60)).sort((a, b) => a.cm - b.cm)[0]; if (t && !no.some(n => /overlaps/.test(n))) tight.push(`${cm(t.cm)} in front, to ${t.to}. About ${t.item && CLOSE.includes(t.item.kind) ? 30 : 60} cm is comfortable.`) }
     if (it.kind.startsWith('bed') && it.w > 125) { const s = rooms.filter(r => r.dir === 'left' || r.dir === 'right'); if (s.length && Math.max(...s.map(r => r.cm)) < 60) tight.push('Less than 60 cm on both sides of the bed.') }
-    const win = L.openings.find(o => { if (o.kind !== 'window' || it.elev + it.h <= (o.sill ?? 90) + 2) return false; const w = L.walls.find(w => w.id === o.wall); if (!w) return false; const n = dist(w.a, w.b) || 1, x = w.a.x + (w.b.x - w.a.x) * o.at / n, y = w.a.y + (w.b.y - w.a.y) * o.at / n; return parts.some(r => overlap({ x, y, w: o.w, d: w.t + 24, rot: wallRect(w).rot }, r)) }); if (win) tips.push('It is taller than the window sill, so it covers part of the window.')
+    const win = L.openings.find(o => { if (o.kind !== 'window' || it.elev + it.h <= (o.sill ?? 90) + 2) return false; const p = placed(L, o); return !!p && parts.some(r => overlap({ ...asRect(p.w, p.w.t + 24), ...p.c, w: o.w }, r)) }); if (win) tips.push('It is taller than the window sill, so it covers part of the window.')
   }
   return { state: no.length ? 'no' : tight.length ? 'tight' : 'ok', why: [...no, ...tight].map(cap), tips, rooms }
 }

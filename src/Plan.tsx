@@ -6,17 +6,19 @@ import { arcs, plan as make2d, sane, SHUT } from './make'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from './store'
 import { bends, stick } from './carpentry'
-import { resize, wardrobe, bounds, clamp, clearSides, clipped, dist, overlap, extent, faceAt, lowered, metres, OPENING, project, roomFloor, spans, type Span, snapToWalls, uid, type Graph, type Item, type Level, type OpeningKind, type Pt, type Wall } from './model'
+import { along as at, resize, wardrobe, bounds, clamp, clearSides, clipped, dist, extent, faceAt, lowered, metres, OPENING, project, roomFloor, spans, type Span, snapToWalls, uid, type Graph, type Item, type Level, type OpeningKind, type Pt, type Wall } from './model'
 import { walled } from './flow'
 import { build, magnet, normal, shotOf, square } from './moving'
 import { settleWalls, slideTo } from './App'
 import { DEF } from './catalog'
-import { around, footprint, judge } from './gaps'
+import { around, judge } from './gaps'
 import { held, wantsOf } from './wants'
 import { putWant, wantItem } from './Fit'
-import { isOuter, along as at, clash, fit, join, LEAST, panes, part, runAt, moved, settleAll, straighten } from './walls'
+import { isOuter, clash, fit, join, LEAST, panes, part, runAt, moved, settleAll, straighten } from './walls'
 
 const m = (cm: number) => (cm / 100).toFixed(2)
+/** The uprights inside a built piece, seen from above, each `deep` cm long. */
+const posts = (q: ReturnType<typeof make2d>, X: number, Y: number, deep: (x: number) => number) => q.xs.slice(1, -1).map((x, i) => q.boxes.some(b => (b.c === i || b.c === i + 1) && b.is !== 'gap') ? `M${X + x} ${Y}v${deep(x)}` : '').join('')
 /** Architectural top-view symbols. Local origin is the item's centre; its back is at -d/2. */
 type Drawn = Pick<Item, 'kind' | 'w' | 'd'> & Partial<Item>
 /** Drawn again only when the piece itself changes. Where it stands is set around it, so moving one costs nothing here. */
@@ -25,7 +27,7 @@ export const Symbol = memo(function Symbol({ it }: { it: Drawn }) {
   const { w, d, kind: k } = it, X = -w / 2, Y = -d / 2
   const R = (x: number, y: number, a: number, b: number, r = 2) => <rect x={x} y={y} width={Math.max(0, a)} height={Math.max(0, b)} rx={r} />
   if ((k === 'made' || k === 'boxup') && it.curve) { const [l, r] = k === 'made' ? arcs({ w, d, h: it.h ?? 80, curve: it.curve, bend: it.bend }, sane(it.make)) : bends({ w, d, curve: it.curve, bend: it.bend, oval: it.oval }), rd = Math.min(r, d), ld = Math.min(l, d), outline = <path d={`M${X} ${Y}h${w}v${d - rd}${r ? `a${r} ${rd} 0 0 1 ${-r} ${rd}` : ''}h${-(w - l - r)}${l ? `a${l} ${ld} 0 0 1 ${-l} ${-ld}` : ''}z`} />
-    if (k === 'boxup') return outline; const q = make2d(sane(it.make), { w, d, h: it.h ?? 80 }); return <>{outline}<path d={q.xs.slice(1, -1).map((x, i) => q.boxes.some(b => (b.c === i || b.c === i + 1) && b.is !== 'gap') ? `M${X + x} ${Y}v${d - (x < l || x > w - r ? Math.max(l, r) * .5 : 0)}` : '').join('')} /></> }
+    if (k === 'boxup') return outline; const q = make2d(sane(it.make), { w, d, h: it.h ?? 80 }); return <>{outline}<path d={posts(q, X, Y, x => d - (x < l || x > w - r ? Math.max(l, r) * .5 : 0))} /></> }
   const body = R(X, Y, w, d, k.startsWith('sofa') || k.startsWith('bed') || k === 'armchair' || k === 'lounge' ? 7 : 1.5)
   if ((k === 'sofa2' || k === 'sofa3') && it.end) { const n = w > 190 ? w > 345 ? 4 : 3 : 2, s = (w - 16) / n, o = Math.min(80, w * .22); return <g transform={it.end === 'left' ? 'scale(-1 1)' : undefined}>{body}{R(X + 16, Y, w - 16 - o, 20, 4)}{Array.from({ length: n }, (_, i) => <g key={i}>{R(X + 16 + s * i, Y + 20, s, d - 22, 5)}</g>)}</g> }
   if (k === 'sofa2' || k === 'sofa3') { const n = w > 190 ? 3 : 2, s = (w - 30) / n; return <>{body}{R(X + 15, Y, w - 30, 20, 4)}{Array.from({ length: n }, (_, i) => <g key={i}>{R(X + 15 + s * i, Y + 20, s, d - 22, 5)}</g>)}</> }
@@ -42,7 +44,7 @@ export const Symbol = memo(function Symbol({ it }: { it: Drawn }) {
   if (k === 'shower') return <>{body}<path d={`M${X} ${Y}L${-X} ${-Y}M${-X} ${Y}L${X} ${-Y}`} /><circle r={4} /></>
   if (k === 'bath') return <>{body}{R(X + 6, Y + 6, w - 12, d - 12, 18)}</>
   if (k === 'fan') return <><circle r={9} />{[0, 120, 240].map(a => <ellipse key={a} cx={w * .28} rx={w * .22} ry={8} transform={`rotate(${a + 20})`} />)}</>
-  if (k === 'made') { const q = make2d(sane(it.make), { w, d, h: it.h ?? 80 }); return <>{body}<path d={q.xs.slice(1, -1).map((x, i) => q.boxes.some(b => (b.c === i || b.c === i + 1) && b.is !== 'gap') ? `M${X + x} ${Y}v${d}` : '').join('') + q.boxes.filter(b => SHUT(b.is)).map(b => `M${X + b.x0 + 2} ${-Y - 3}H${X + b.x1 - 2}`).join('')} /></> }
+  if (k === 'made') { const q = make2d(sane(it.make), { w, d, h: it.h ?? 80 }); return <>{body}<path d={posts(q, X, Y, () => d) + q.boxes.filter(b => SHUT(b.is)).map(b => `M${X + b.x0 + 2} ${-Y - 3}H${X + b.x1 - 2}`).join('')} /></> }
   if (k === 'builtin') { const q = wardrobe(it), r = q.at === 'right', x = r ? X + w - q.bay : X + q.bay, x0 = r ? X : x; return <>{body}<path d={(q.bay ? `M${x} ${Y}v${d}M${r ? x + 4 : X + 4} 0h${q.bay - 8}` + (q.opens !== 'front' ? `M${r ? -X - 4 : X + 4} ${Y + 4}v${d - 8}` : '') : '') + Array.from({ length: q.doors - 1 }, (_, i) => `M${x0 + (q.dw * (i + 1)) / q.doors} ${-Y - 5}v5`).join('')} /></> }
   if (k === 'wardrobe' || k === 'tall' || k === 'upper') return <>{body}<path d={`M${X} ${Y}L${-X} ${-Y}`} /></>
   if (k === 'washer') return <>{body}<circle r={w * .33} /></>
@@ -256,7 +258,7 @@ function Size({ it, k }: { it: Item; k: number }) {
 /** Free space around a piece, in cm, straight out to what is there. Each label takes the first spot by its line that is still free. */
 function Around({ L, it, px }: { L: Level; it: Item; px: number }) {
   const up = Math.abs(Math.sin((it.rot * Math.PI) / 180)) > .7, box = (x: number, y: number, w: number, h: number) => ({ x, y, w: w * px, h: h * px }), X = up ? it.d : it.w, Y = up ? it.w : it.d, small = Math.min(X, Y) / px < 80, taken = [box(it.x, it.y + (small ? Y / 2 + 13 * px : 14 * px - Y / 2), 66, 20), box(it.x + (small ? X / 2 + 13 * px : 14 * px - X / 2), it.y, 20, 66)]
-  return <g pointerEvents="none">{around(L, it).filter((r, i, all) => r.cm >= 3 && !all.some(q => q !== r && q.dir === r.dir && q.cm < r.cm)).map((r, i) => {
+  return <g pointerEvents="none">{around(L, it).filter((r, _, all) => r.cm >= 3 && !all.some(q => q !== r && q.dir === r.dir && q.cm < r.cm)).map((r, i) => {
     const l = dist(r.a, r.b) || 1, u = { x: (r.b.x - r.a.x) / l, y: (r.b.y - r.a.y) / l }, k = 5 * px, t = `${Math.round(r.cm)} cm`, w = t.length * 7.2 + 8, flat = Math.abs(u.x) > .7, short = l / px < (flat ? w : 20) + 6, side = (flat ? 17 : w / 2 + 8) * px, tight = r.dir === 'front' && r.cm < (r.item && /^(coffee|side|ottoman)/.test(r.item.kind) ? 30 : 60)
     const spots = [.5, .3, .7, .15, .85].flatMap(f => (short ? [1, -1] : [0, 1, -1]).map(o => box(r.a.x + (r.b.x - r.a.x) * f + (flat ? 0 : o * side), r.a.y + (r.b.y - r.a.y) * f - (flat ? o * side : 0), w, 20))), at = spots.find(s => !taken.some(q => Math.abs(s.x - q.x) < (s.w + q.w) / 2 && Math.abs(s.y - q.y) < (s.h + q.h) / 2)) ?? spots[0]; taken.push(at)
     return <g key={i} className={'around' + (tight ? ' tight' : '')}><path strokeWidth={1.6 * px} d={`M${r.a.x} ${r.a.y}L${r.b.x} ${r.b.y}M${r.a.x - u.y * k} ${r.a.y + u.x * k}l${u.y * 2 * k} ${-u.x * 2 * k}M${r.b.x - u.y * k} ${r.b.y + u.x * k}l${u.y * 2 * k} ${-u.x * 2 * k}`} /><g transform={`translate(${at.x} ${at.y}) scale(${px})`}><rect x={-w / 2} y={-10} width={w} height={20} rx={4} /><text y={4.5}>{t}</text></g></g> })}</g>

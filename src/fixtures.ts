@@ -1,6 +1,6 @@
 import type { Ink } from './dims'
 import { DEF } from './catalog'
-import { uid, type Item, type Opening, type Wall } from './model'
+import { placed, uid, type Item, type Opening, type Wall } from './model'
 /**
  * Finds toilets on a drawing. A bowl is a closed oval of a known size; the wall it stands against is
  * the one about half a metre from its middle, with the cistern drawn in between.
@@ -52,7 +52,7 @@ export function findToilets(p: Ink, K: number, walls: Wall[]): Item[] {
  */
 export function findDB(ink: Ink, K: number, walls: Wall[], openings: Opening[]): Item[] {
   const px = (n: number) => n / K, on = (x: number, y: number) => { x = Math.round(x); y = Math.round(y); for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) { const a = x + u, b = y + v; if (a >= 0 && b >= 0 && a < ink.w && b < ink.h && ink.d[b * ink.w + a] > 60) return true } return false }
-  const doors = openings.filter(o => o.kind === 'door').flatMap(o => { const w = walls.find(w => w.id === o.wall); if (!w) return []; const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y); return [{ x: w.a.x + ((w.b.x - w.a.x) * o.at) / L, y: w.a.y + ((w.b.y - w.a.y) * o.at) / L }] })
+  const doors = openings.filter(o => o.kind === 'door').flatMap(o => { const p = placed({ walls }, o); return p ? [p.c] : [] })
   const best: { it: Item; far: number }[] = []
   for (const w of walls) {
     const main = openings.some(o => o.kind === 'door' && o.w >= 115 && (q => Math.min(Math.hypot(q.x - w.a.x, q.y - w.a.y), Math.hypot(q.x - w.b.x, q.y - w.b.y)) < 130)(doors[openings.filter(z => z.kind === 'door').indexOf(o)] ?? { x: 1e9, y: 1e9 })); if (!w.fixed && !main) continue; const hor = Math.abs(w.a.y - w.b.y) < 1, lo = hor ? Math.min(w.a.x, w.b.x) : Math.min(w.a.y, w.b.y), hi = hor ? Math.max(w.a.x, w.b.x) : Math.max(w.a.y, w.b.y), c = hor ? w.a.y : w.a.x

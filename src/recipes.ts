@@ -1,6 +1,6 @@
 // The fixed steps for each room. Every step tries each place that fits, marks it against the same rules, and takes the best, so one plan always gives one answer.
 import { DEF } from './catalog'
-import { dist, extent, faceAt, inside, overlap, project, type Face, type Graph, type Item, type Level, type Pt, type Rect } from './model'
+import { along, asRect, dist, extent, faceAt, inside, overlap, placed, project, type Face, type Graph, type Item, type Level, type Pt, type Rect } from './model'
 import { seen, sight, type Sight } from './sight'
 
 export type Side = { a: Pt; b: Pt; L: number; n: Pt; u: Pt; rot: number; open: boolean; T: number; win: boolean; door: boolean }
@@ -16,8 +16,8 @@ type Run = { s: Side; i: number; from: number; to: number }
 export const CORNER = 'Corner cupboard'
 /** Where a single sliding panel goes when it opens: along the wall beside its opening. Null when there is no clear stretch for it. */
 export function slideTo(L: Level, o: Level['openings'][number]): Rect | null {
-  const w = L.walls.find(w => w.id === o.wall); if (!w) return null; const l = dist(w.a, w.b) || 1, u = { x: (w.b.x - w.a.x) / l, y: (w.b.y - w.a.y) / l }
-  for (const e of [1, -1]) { const at = o.at + e * o.w, lo = at - o.w / 2, hi = at + o.w / 2; if (lo < -2 || hi > l + 2 || L.openings.some(q => q !== o && q.wall === o.wall && q.at + q.w / 2 > lo + 2 && q.at - q.w / 2 < hi - 2)) continue; return { x: w.a.x + u.x * at, y: w.a.y + u.y * at, w: o.w, d: w.t + 26, rot: Math.atan2(u.y, u.x) * 180 / Math.PI } }
+  const w = L.walls.find(w => w.id === o.wall); if (!w) return null; const l = dist(w.a, w.b) || 1
+  for (const e of [1, -1]) { const at = o.at + e * o.w, lo = at - o.w / 2, hi = at + o.w / 2; if (lo < -2 || hi > l + 2 || L.openings.some(q => q !== o && q.wall === o.wall && q.at + q.w / 2 > lo + 2 && q.at - q.w / 2 < hi - 2)) continue; return { ...asRect(w, w.t + 26), ...along(w, at), w: o.w } }
   return null
 }
 const DEEP = 60, STEP = 5
@@ -36,14 +36,14 @@ export function rows(K: Kit, deep: number, clear: number, tall: boolean) {
   return (least = 80, /** Places the cupboards themselves must leave free, such as the floor at the foot of a bed. */ off: Rect[] = [], by: Rect[] = K.solids()): Run[] => cells.flatMap((C, i) => { const R: Run[] = []; let from = 0, last = -99; const end = () => { if (last > 0 && last + 3 - from >= least) R.push({ s: list[i], i, from, to: last + 3 }) }; for (const c of C) { if (by.some(q => overlap(c.r, q)) || off.some(q => overlap(c.q, q))) continue; if (c.t - last > STEP + .1) { end(); from = c.t - 3 } last = c.t } end(); return R })
 }
 /** Pairs of stretches that meet in an inner corner, where an L-shape can go. */
-const bends = (K: Kit, R: Run[]) => R.flatMap(a => { if (a.to < a.s.L - 30) return []; return R.filter(b => dist(a.s.b, b.s.a) < 4 && a.s.n.x * b.s.u.x + a.s.n.y * b.s.u.y > .9 && a.to >= a.s.L - b.s.T / 2 - 9 && b.from <= a.s.T / 2 + 9).map(b => ({ a, b })) })
+const bends = (R: Run[]) => R.flatMap(a => { if (a.to < a.s.L - 30) return []; return R.filter(b => dist(a.s.b, b.s.a) < 4 && a.s.n.x * b.s.u.x + a.s.n.y * b.s.u.y > .9 && a.to >= a.s.L - b.s.T / 2 - 9 && b.from <= a.s.T / 2 + 9).map(b => ({ a, b })) })
 const doorsOf = (w: number) => Math.max(1, Math.round(w / 44))
 export type Plan = { items: { r: Rect; o: Partial<Item> }[]; long: number }
 /** Wardrobes from corner to corner: one straight row, or an L where that gives clearly more. */
 export function wardrobes(K: Kit, R: Run[], cap: number, /** Can somebody walk up to it? The longest row that passes is taken. */ open: (p: Plan) => boolean = () => true): Plan | null {
   const shut = (w: number, o: Partial<Item> = {}): Partial<Item> => ({ h: K.H - 2, bay: 'none', plain: true, doors: doorsOf(w), ...o }), T: Plan[] = []
   for (const r of R) { const w = Math.min(cap, r.to - r.from - 2), atEnd = r.to > r.s.L - r.s.T / 2 - 20, t = atEnd ? r.to - 1 - w / 2 : r.from + 1 + w / 2; T.push({ items: [{ r: K.along(r.s, t, w, DEEP), o: shut(w) }], long: w }) }
-  for (const { a, b } of bends(K, R)) { const c = 62, left = a.to - a.from - c, right = b.to - b.from - c; if (left < 60 || right < 60) continue; const wa = Math.min(left, cap - 60), wb = Math.min(right, cap - wa)
+  for (const { a, b } of bends(R)) { const c = 62, left = a.to - a.from - c, right = b.to - b.from - c; if (left < 60 || right < 60) continue; const wa = Math.min(left, cap - 60), wb = Math.min(right, cap - wa)
     T.push({ long: (wa + wb) * .94, items: [{ r: K.along(a.s, a.to - 1 - c / 2, c, DEEP), o: shut(c, { doors: 1, title: CORNER }) }, { r: K.along(a.s, a.to - 1 - c - wa / 2, wa, DEEP), o: shut(wa) }, { r: K.along(b.s, b.from + 1 + c + wb / 2, wb, DEEP), o: shut(wb) }] }) }
   return T.filter(p => p.items.every(q => K.ok(q.r, 0, true))).sort((a, b) => b.long - a.long).find(open) ?? null
 }
@@ -54,7 +54,7 @@ export function ways(K: Kit, body = 66) {
   const q = 10, e = extent(K.face.poly), nx = Math.ceil((e.x1 - e.x0) / q) + 1, ny = Math.ceil((e.y1 - e.y0) / q) + 1, free = new Uint8Array(nx * ny), R = body / 2 - 2, lines = openLines(K)
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const p = { x: e.x0 + i * q, y: e.y0 + j * q }; if (inside(p, K.face.poly) && K.sides.every(s => s.open || project(p, s.a, s.b).d >= s.T / 2 + R || lines.some(l => project(p, l.a, l.b).d < s.T / 2 + R + 1 && Math.abs((p.x - l.x) * l.u.x + (p.y - l.y) * l.u.y) < l.L / 2 - R)) && !K.real.some(w => overlap({ ...p, w: R * 1.6, d: R * 1.6, rot: 0 }, w))) free[j * nx + i] = 1 }
   const gates: Pt[] = []
-  for (const o of K.level.openings) { if (o.shut || o.kind === 'window' || o.kind === 'half') continue; const w = K.level.walls.find(w => w.id === o.wall); if (!w) continue; const l = dist(w.a, w.b) || 1, u = { x: (w.b.x - w.a.x) / l, y: (w.b.y - w.a.y) / l }; for (const k of [1, -1]) { const p = { x: w.a.x + u.x * o.at - u.y * k * (w.t / 2 + 36), y: w.a.y + u.y * o.at + u.x * k * (w.t / 2 + 36) }; if (inside(p, K.face.poly)) gates.push(p) } }
+  for (const o of K.level.openings) { if (o.shut || o.kind === 'window' || o.kind === 'half') continue; const P = placed(K.level, o); if (!P) continue; const { w, u, c } = P; for (const k of [1, -1]) { const p = { x: c.x - u.y * k * (w.t / 2 + 36), y: c.y + u.x * k * (w.t / 2 + 36) }; if (inside(p, K.face.poly)) gates.push(p) } }
   for (const l of openLines(K)) gates.push({ x: l.x + l.n.x * (R + 4), y: l.y + l.n.y * (R + 4) })
   return (by: Rect[], /** Other places somebody has to be able to walk to, such as the front of a wardrobe. */ also: Pt[] = []) => {
     if (gates.length + also.length < 2) return 0
@@ -123,7 +123,7 @@ export function walkIn(K: Kit) {
 type Unit = [kind: string, w: number, title?: string]
 /** A kitchen in the order people work: sink at the service yard end, worktop, stove, worktop, and the fridge last. Straight, in an L, or on two walls. */
 export function kitchen(K: Kit): boolean {
-  const { level, g, face, out, H } = K, S = sight(level, g), R = rows(K, 62, 90, false)(95), P = face.poly
+  const { level, g, face, H } = K, S = sight(level, g), R = rows(K, 62, 90, false)(95), P = face.poly
   const yards = g.faces.filter(f => f.room?.type === 'utility' || f.room?.type === 'balcony'), yard = yards.map(f => f.label), toYard = (q: { x: number; y: number; n: Pt; t: number }) => [1, -1].some(k => yards.some(f => inside({ x: q.x + q.n.x * k * (q.t / 2 + 12), y: q.y + q.n.y * k * (q.t / 2 + 12) }, f.poly))), sunny = S.gates.filter(q => q.o.kind === 'window' && P.some((a, i) => project(q, a, P[(i + 1) % P.length]).d < 4)), tap = (p: Pt) => yard.length ? Math.min(...yard.map(y => dist(p, y))) : sunny.length ? Math.min(...sunny.map(w => dist(p, w))) * .5 : 0
   const entry = [...openLines(K).map(l => ({ x: l.x, y: l.y })), ...S.gates.filter(q => q.pass && !toYard(q) && P.some((a, i) => project(q, a, P[(i + 1) % P.length]).d < 4))], inward = (p: Pt) => entry.length ? Math.min(...entry.map(e => dist(p, e))) : 0
   const reach = ways(K, 72), was = reach(K.solids())
@@ -145,7 +145,7 @@ export function kitchen(K: Kit): boolean {
     // Stopping the row a little short can be what keeps the way past the fridge open.
     for (const M of [L, L - 25, L - 50, L - 80]) if (M >= 226) { const s = M >= 285 ? [80, 30, 75, 30, 70] : M >= 262 ? [65, 30, 70, 27, 70] : [60, 25, 60, 15, 66], { a, b, tall, rest } = share(M - s.reduce((n, v) => n + v, 0), 90, 35); consider(line(r, [['base', rest], ['sink', s[0] + (rest < 14 ? rest : 0)], ['base', s[1] + a], ['hob', s[2]], ['base', s[3] + b], ['tall', tall], ['fridge', s[4]]], at, back), 20) }
     if (L >= 165) for (const q of R) { if (q.i === r.i || q.s.rot === r.s.rot && Math.abs((q.s.a.x - r.s.a.x) * r.s.n.x + (q.s.a.y - r.s.a.y) * r.s.n.y) < 60) continue; const M = Math.min(q.to - q.from - 2, 240); if (M < 70) continue; const U: Unit[] = [['sink', 70], ['base', L - 145], ['hob', 75]]; for (const b2 of [false, true]) { const t = M >= 155 ? 55 : 0; consider([...line(r, U, at, back), ...line(q, [['fridge', 70], ['tall', t], ['base', M - 70 - t]], b2 ? q.to - 1 : q.from + 1, b2)], -22) } } } }
-  for (const { a, b } of bends(K, R)) { const c = 62, A = Math.min(a.to - a.from - c - 1, 330), B = Math.min(b.to - b.from - c - 1, 330), ca: Unit = ['base', c, CORNER]
+  for (const { a, b } of bends(R)) { const c = 62, A = Math.min(a.to - a.from - c - 1, 330), B = Math.min(b.to - b.from - c - 1, 330), ca: Unit = ['base', c, CORNER]
     // Both ways round, and with the stove on either arm of the L. A sink and a stove at a right angle are fine.
     const arms = (x: Unit[], y: Unit[], flip: boolean) => flip ? [...line(b, [['base', c, CORNER], ...x], b.from + 1, false), ...line(a, y, a.to - 1 - c, true)] : [...line(a, [ca, ...x], a.to - 1, true), ...line(b, y, b.from + 1 + c, false)]
     for (const flip of [false, true]) { const [X, Y] = flip ? [B, A] : [A, B]

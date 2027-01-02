@@ -54,7 +54,7 @@ const PICK = `
 		r.pdf *= one / sum * float( lights.count ); return r;
 	}
 	vec3 directLightContribution(`
-export function bakeShader(s: string) {
+function bakeShader(s: string) {
   s = swap(s, 'vec3 directLightContribution(', PICK); s = swap(s, 'randomLightSample( lights.tex, iesProfiles, lights.count, rayOrigin, rand3( 6 ) )', 'bakePick( rayOrigin, surf.faceNormal, rand3( 6 ) )')
   s = swap(s, 'void main() {', SPOT + '\nvoid main() {'); s = swap(s, 'Ray ray = getCameraRay();', START)
   s = swap(s, 'state.transmissiveTraversals = transmissiveBounces;', LAMPS)

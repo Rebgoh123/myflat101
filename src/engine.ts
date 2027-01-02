@@ -11,7 +11,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import skyUrl from './assets/sky.hdr?url'
-import { analyse, bounds, clamp, clearSides, clipped, dist, dropAt, extent, inset, lowered, mainArea, metres, roomSize, faceAt, inside, project, signedArea, roomFloor, roomPalette, type Doc, type Graph, type Item, type Level, type Opening, type Pt } from './model'
+import { along, analyse, bothSides, bounds, clamp, clearSides, clipped, dist, dropAt, extent, inset, lowered, mainArea, metres, roomSize, faceAt, inside, placed, project, signedArea, roomFloor, roomPalette, unit, type Doc, type Graph, type Item, type Level, type Opening, type Pt } from './model'
 import { DEF } from './catalog'
 import { quickShade } from './shade'
 import { build, compact, onModelLoaded, rbox, SIM } from './furniture'
@@ -27,7 +27,7 @@ import { Denoiser } from './denoise'
 import { bends, panelAt, gapAt } from './carpentry'
 import { floorMat, glass, glow, ownFloors, wash, onTexture, paint, plain, roleMat, slats } from './materials'
 
-export type Hit = { type: 'item' | 'room' | 'wall' | 'opening'; id: string; at?: number; wall?: string; side?: number; /** Where on the front of a piece, in cm: across, up, and out from it. */ on?: [number, number, number] } | null
+type Hit = { type: 'item' | 'room' | 'wall' | 'opening'; id: string; at?: number; wall?: string; side?: number; /** Where on the front of a piece, in cm: across, up, and out from it. */ on?: [number, number, number] } | null
 /** A length of wall to light up: positions along it and heights, in cm. */
 export type Span = { wall: string; from: number; to: number; y0: number; y1: number; bad?: boolean; line?: boolean; /** Shows arrows, because it can be dragged sideways. */ slide?: boolean }
 type Hooks = { select(s: Hit): void; hover(s: Hit): void; /** Nowhere to walk to. */ lost(): void; dragStart(): void; drag(id: string, p: Pt): void; dragEnd(): void; slideStart(): void; slide(by: Pt): void; slideEnd(): void; walk(p: Pt & { yaw: number }): void }
@@ -43,7 +43,7 @@ const HALF = 38 * Math.PI / 180
 const SPOTS = new WeakMap<object, Map<string, Spot[]>>(), STAND = new WeakMap<object, Spot>()
 /** How much an open view matters when choosing where a walk begins. */
 const WIDE = 5, EYE = 1.45
-export const TONE = THREE.NeutralToneMapping
+const TONE = THREE.NeutralToneMapping
 /** How high a wall is left standing, in cm, when it is in the way of the view. */
 const LOW = 90
 type WallGroup = { /** Makes the low version, once it is needed. */ low(): THREE.Group; s?: THREE.Group; sides: [string | undefined, string | undefined]; n: THREE.Vector3; g: THREE.Group; mid: THREE.Vector3; out: THREE.Vector3 | null; a: Pt; b: Pt; level: number }
@@ -243,7 +243,7 @@ export class Engine {
   soffit(g: Graph, f: Graph['faces'][number], H: number, y: number) {
     const z = lowered(g, f, H); if (!z) return; const white = paint('#f6f5f2'), at = y + (H - z.drop) / 100, box = f.room!.ceiling!.kind === 'box', solid = (m: THREE.Mesh) => { m.castShadow = m.receiveShadow = true; m.userData.own = 1; this.ceilings.add(m) }, v = (p: Pt) => new THREE.Vector2(p.x / 100, -p.y / 100)
     for (const a of z.areas) { const s = new THREE.Shape(a.out.map(v)); if (a.hole) s.holes.push(new THREE.Path(a.hole.map(v))); const m = new THREE.Mesh(new THREE.ExtrudeGeometry(s, { depth: box ? z.drop / 100 : .02, bevelEnabled: false }), white); m.rotation.x = -Math.PI / 2; m.position.y = at; solid(m) }
-    const slab = (a: Pt, b: Pt, h: number, t: number, low: number, mat: THREE.Material = white) => { const l = dist(a, b) / 100; if (l < .02) return; const n = { x: -(b.y - a.y) / l / 100, y: (b.x - a.x) / l / 100 }, m = new THREE.Mesh(new THREE.BoxGeometry(l, h, t), mat); m.position.set((a.x + b.x) / 200, low + h / 2, (a.y + b.y) / 200); m.rotation.y = -Math.atan2(b.y - a.y, b.x - a.x); solid(m) }
+    const slab = (a: Pt, b: Pt, h: number, t: number, low: number, mat: THREE.Material = white) => { const l = dist(a, b) / 100; if (l < .02) return; const m = new THREE.Mesh(new THREE.BoxGeometry(l, h, t), mat); m.position.set((a.x + b.x) / 200, low + h / 2, (a.y + b.y) / 200); m.rotation.y = -Math.atan2(b.y - a.y, b.x - a.x); solid(m) }
     if (box) return
     if (f.room!.ceiling!.kind === 'side') { const [p, q, r, s] = z.areas[0].out; slab(q, r, z.drop / 100 + .001, .02, at - .001); slab(s, p, z.drop / 100 + .001, .02, at - .001) }
     // A small upstand hides the strip, so only its light is seen.
@@ -352,12 +352,12 @@ export class Engine {
   windows(here?: Graph['faces'][number]) {
     const L = this.doc.levels[this.level], day = 1 - this.night(), eye = here?.label ?? { x: 0, y: 0 }, all: { l: THREE.RectAreaLight; d: number; same: boolean }[] = [], zone = new Set([here])
     // Areas without a wall between them share their daylight.
-    for (let n = 0; n < 4; n++) for (const e of this.graph.edges) if (e.wall.open) { const m = { x: (e.a.x + e.b.x) / 2, y: (e.a.y + e.b.y) / 2 }, l = dist(e.a, e.b) || 1, u = { x: -(e.b.y - e.a.y) / l * 6, y: (e.b.x - e.a.x) / l * 6 }, A = faceAt(this.graph, { x: m.x + u.x, y: m.y + u.y }), B = faceAt(this.graph, { x: m.x - u.x, y: m.y - u.y }); if (A && B && (zone.has(A) || zone.has(B))) { zone.add(A); zone.add(B) } }
+    for (let n = 0; n < 4; n++) for (const e of this.graph.edges) if (e.wall.open) { const [A, B] = bothSides(this.graph, along(e, dist(e.a, e.b) / 2), unit(e), 6); if (A && B && (zone.has(A) || zone.has(B))) { zone.add(A); zone.add(B) } }
     for (const o of L.openings) {
       if (o.kind !== 'window' && o.kind !== 'sliding') continue
-      const w = L.walls.find(w => w.id === o.wall); if (!w) continue
-      const len = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1, u = { x: (w.b.x - w.a.x) / len, y: (w.b.y - w.a.y) / len }, c = { x: w.a.x + u.x * o.at, y: w.a.y + u.y * o.at }, q = w.t / 2 + 16
-      const at = (s: number) => ({ x: c.x - u.y * q * s, y: c.y + u.x * q * s }), rooms = [1, -1].map(s => this.graph.faces.find(f => inside(at(s), f.poly))); if (!rooms[0] === !rooms[1]) continue
+      const P = placed(L, o); if (!P) continue
+      const { w, u, c } = P, q = w.t / 2 + 16
+      const at = (s: number) => ({ x: c.x - u.y * q * s, y: c.y + u.x * q * s }), rooms = bothSides(this.graph, c, u, q); if (!rooms[0] === !rooms[1]) continue
       const s = rooms[0] ? 1 : -1, p = at(s), l = new THREE.RectAreaLight('#fbfaf8', 5 * day, (o.w - 6) / 100, (o.h - 6) / 100), y = this.y0 + (o.sill + o.h / 2) / 100
       l.position.set(p.x / 100, y, p.y / 100); l.lookAt(p.x / 100 - u.y * s, y, p.y / 100 + u.x * s); all.push({ l, d: Math.hypot(p.x - eye.x, p.y - eye.y), same: zone.has(rooms[0] ?? rooms[1]) })
     }
@@ -379,7 +379,7 @@ export class Engine {
     const c = this.doc ? bounds(this.doc.levels[this.level]) : { x0: 0, y0: 0, x1: 1000, y1: 800 }, cx = (c.x0 + c.x1) / 200, cz = (c.y0 + c.y1) / 200, R = Math.hypot(c.x1 - c.x0, c.y1 - c.y0) / 200 + 1.5
     this.sun.target.position.set(cx, this.y0, cz); this.sun.position.set(cx + Math.sin(a) * Math.cos(e) * 25, this.y0 + Math.sin(e) * 25, cz + Math.cos(a) * Math.cos(e) * 25)
     const s = this.sun.shadow.camera; Object.assign(s, { left: -R, right: R, top: R, bottom: -R, near: 1, far: 60 }); s.updateProjectionMatrix()
-    const day = clamp(el / 14, 0, 1), n = this.night(), walk = this.mode === 'walk'
+    const n = this.night(), walk = this.mode === 'walk'
     this.shine(walk)
     this.scene.environmentIntensity = lerp(walk ? .82 : 1.22, walk ? .07 : .15, n); if (!walk && this.env) this.scene.environment = this.env
     this.base = walk ? lerp(1.08, .62, n) : lerp(.84, .98, n)
@@ -692,13 +692,15 @@ export class Engine {
     const cam = this.camera.getWorldDirection(new THREE.Vector3()), seen = all.filter(e => !e.same && e.d < 750 && e.l.position.clone().sub(this.camera.position).normalize().dot(cam) > .55).sort((a, b) => a.d - b.d).slice(0, 3), mine = all.filter(e => e.same)
     const use = [...mine, ...seen]; for (const e of use.length ? use : all.sort((a, b) => a.d - b.d).slice(0, 3)) scene.add(e.l)
     // A weak panel under the ceiling lifts the far corners, the way interior photographers bounce a lamp.
-    if (here) { const q = here.label, r = Math.min(...this.graph.edges.map(e => project(q, e.a, e.b).d)) / 100, f = new THREE.RectAreaLight('#fcf8f2', .55 * day, r * 1.5, r * 1.5); f.position.set(q.x / 100, this.y0 + L.height / 100 - .08, q.y / 100); f.rotation.x = -Math.PI / 2; scene.add(f) }
+    if (here) scene.add(this.lift(here.label, L.height, day))
     return all.length > 0
   }
+  /** A soft light just under a ceiling of `H` cm, as wide as the room allows. */
+  lift(q: Pt, H: number, day: number) { const r = Math.min(...this.graph.edges.map(e => project(q, e.a, e.b).d)) / 100, f = new THREE.RectAreaLight('#fcf8f2', .55 * day, r * 1.5, r * 1.5); f.position.set(q.x / 100, this.y0 + H / 100 - .08, q.y / 100); f.rotation.x = -Math.PI / 2; return f }
   /** Every window and lamp of this floor, for light that is worked out once and kept while walking. */
   household() {
     const s = new THREE.Scene(), day = 1 - this.night(), H = this.doc.levels[this.level].height / 100; if (day >= .05) { for (const w of this.windows()) s.add(w.l)
-      for (const g of this.graph.faces) { if (!g.room) continue; const q = g.label, r = Math.min(...this.graph.edges.map(e => project(q, e.a, e.b).d)) / 100, f = new THREE.RectAreaLight('#fcf8f2', .55 * day, r * 1.5, r * 1.5); f.position.set(q.x / 100, this.y0 + H - .08, q.y / 100); f.rotation.x = -Math.PI / 2; s.add(f) } }
+      for (const g of this.graph.faces) if (g.room) s.add(this.lift(g.label, H * 100, day)) }
     this.fittings(s, true); if (this.sun.intensity > .01) { const k = this.sun.clone(); k.target = this.sun.target.clone(); k.target.updateMatrixWorld(); s.add(k) } const b = bounds(this.doc.levels[this.level]); return { lamps: [...s.children] as THREE.Light[], at: { x0: b.x0 / 100, z0: b.y0 / 100, x1: b.x1 / 100, z1: b.y1 / 100, y0: this.y0, H }, zone: (x: number, z: number) => this.graph.faces.findIndex(f => inside({ x: x * 100, y: z * 100 }, f.poly)) }
   }
   /** Which floor and hour the kept light belongs to. It stays through small changes, and goes when the light itself would be wrong. */
@@ -776,11 +778,11 @@ export class Engine {
     const L = this.doc.levels[this.level], things = this.solid(), W = this.solids, xs = f.poly.map(p => p.x), ys = f.poly.map(p => p.y), wide = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys))
     const clear = (a: Pt, b: Pt, upto = .92) => { const n = Math.max(2, Math.ceil(dist(a, b) / 12)); for (let i = 1; i < n * upto; i++) { const p = { x: a.x + (b.x - a.x) * i / n, y: a.y + (b.y - a.y) * i / n }; if (W.some(e => near(p, e, 5))) return false } return true }
     const its = L.items.filter(i => inside(i, f.poly) && !DEF[i.kind].flat && i.elev < 230 && i.kind !== 'curtain').map(i => ({ p: { x: i.x, y: i.y }, r: Math.max(i.w, i.d) / 2, tall: i.elev < 100 && i.elev + i.h > 95, v: /sofa|bed|table$|tableR|coffee|tvunit|my_|base|hob|vanity/.test(i.kind) ? 3 : i.elev || i.w * i.d < 1500 ? .5 : 1.4 }))
-    const wins = L.openings.filter(o => o.kind === 'window' || o.kind === 'sliding').flatMap(o => { const w = L.walls.find(w => w.id === o.wall)!, n = dist(w.a, w.b) || 1, p = { x: w.a.x + (w.b.x - w.a.x) * o.at / n, y: w.a.y + (w.b.y - w.a.y) * o.at / n }; return this.graph.edges.some(e => e.wall === w && f.poly.some((q, i) => project(p, q, f.poly[(i + 1) % f.poly.length]).d < w.t / 2 + 4)) ? [p] : [] })
+    const wins = L.openings.filter(o => o.kind === 'window' || o.kind === 'sliding').flatMap(o => { const { w, c: p } = placed(L, o)!; return this.graph.edges.some(e => e.wall === w && f.poly.some((q, i) => project(p, q, f.poly[(i + 1) % f.poly.length]).d < w.t / 2 + 4)) ? [p] : [] })
     // Tall pieces, such as a box-up, block a picture the way a wall does.
     const high = L.items.filter(i => i.elev < 100 && i.elev + i.h > 95 && !DEF[i.kind].flat).map(i => ({ i, c: Math.cos(i.rot * Math.PI / 180), s: Math.sin(i.rot * Math.PI / 180) })), tall = (p: Pt) => high.some(({ i, c, s }) => Math.abs((p.x - i.x) * c + (p.y - i.y) * s) < i.w / 2 && Math.abs(-(p.x - i.x) * s + (p.y - i.y) * c) < i.d / 2)
     // So does a door standing open.
-    const leaves = L.openings.filter(o => o.kind === 'door' && !o.shut && !o.closed).flatMap(o => { const w = L.walls.find(w => w.id === o.wall); if (!w) return []; const n = dist(w.a, w.b) || 1, ux = (w.b.x - w.a.x) / n, uy = (w.b.y - w.a.y) / n, hs = o.hinge ? 1 : -1, fs = o.flip ? -1 : 1, l = o.w - 7.6, q = o.at + hs * (o.w / 2 - 3.7), a = { x: w.a.x + ux * q - uy * fs * w.t / 2, y: w.a.y + uy * q + ux * fs * w.t / 2 }; return [{ a, b: { x: a.x + (-ux * hs * .21 - uy * fs * .98) * l, y: a.y + (-uy * hs * .21 + ux * fs * .98) * l } }] })
+    const leaves = L.openings.filter(o => o.kind === 'door' && !o.shut && !o.closed).flatMap(o => { const w = L.walls.find(w => w.id === o.wall); if (!w) return []; const { x: ux, y: uy } = unit(w), hs = o.hinge ? 1 : -1, fs = o.flip ? -1 : 1, l = o.w - 7.6, q = o.at + hs * (o.w / 2 - 3.7), a = { x: w.a.x + ux * q - uy * fs * w.t / 2, y: w.a.y + uy * q + ux * fs * w.t / 2 }; return [{ a, b: { x: a.x + (-ux * hs * .21 - uy * fs * .98) * l, y: a.y + (-uy * hs * .21 + ux * fs * .98) * l } }] })
     const ajar = (p: Pt, near: typeof leaves) => near.some(l => project(p, l.a, l.b).d < 8)
     const all: { s: number; w: number; x: number; y: number; yaw: number }[] = [], step = wide > 350 ? 25 : 15
     for (let x = Math.min(...xs) + 20; x < Math.max(...xs); x += step) for (let y = Math.min(...ys) + 20; y < Math.max(...ys); y += step) {
@@ -862,7 +864,7 @@ export class Engine {
   unseen() {
     const L = this.doc.levels[this.level], c = this.camera.position, here = faceAt(this.graph, { x: c.x * 100, y: c.z * 100 }), all = [...this.items.values()].filter(e => e.g.visible); if (!here || all.length > 60000) return []
     // Rooms that run into each other without a wall count as one.
-    const keep = new Set([here]), joins = L.walls.filter(w => w.open).map(w => { const n = dist(w.a, w.b) || 1, x = (w.a.x + w.b.x) / 2, y = (w.a.y + w.b.y) / 2, u = -(w.b.y - w.a.y) / n * 12, v = (w.b.x - w.a.x) / n * 12; return [faceAt(this.graph, { x: x + u, y: y + v }), faceAt(this.graph, { x: x - u, y: y - v })] as const })
+    const keep = new Set([here]), joins = L.walls.filter(w => w.open).map(w => bothSides(this.graph, along(w, dist(w.a, w.b) / 2), unit(w), 12))
     const spread = () => { for (let n = 0; n < joins.length; n++) for (const [p, q] of joins) if (p && q && (keep.has(p) || keep.has(q))) { keep.add(p); keep.add(q) } }
     const w = 1200, h = Math.round(w / this.camera.aspect), rt = new THREE.WebGLRenderTarget(w, h), r = this.renderer, px = new Uint8Array(w * h * 4), wall = new THREE.MeshBasicMaterial({ color: 0, side: THREE.DoubleSide }), own = new Map(all.map((e, i) => [e.g as THREE.Object3D, new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB((i + 1 & 255) / 255, (i + 1 >> 8) / 255, 0, THREE.LinearSRGBColorSpace), side: THREE.DoubleSide })]))
     const back: [THREE.Mesh, THREE.Mesh['material']][] = [], hid: THREE.Object3D[] = [], glass: THREE.Object3D[] = [], hide = (o: THREE.Object3D) => { o.visible = false; hid.push(o) }, seen = new Set<number>()

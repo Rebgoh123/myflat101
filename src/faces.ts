@@ -1,5 +1,5 @@
 // One wall as you see it from inside a room, and the sections you have given it.
-import { analyse, clearSides, dist, faceAt, inside, uid, type Face, type Graph, type Level, type Pt } from './model'
+import { along, analyse, clearSides, dist, faceAt, inside, uid, type Face, type Graph, type Level, type Pt } from './model'
 import { paintOf } from './paints'
 /** A section, as fractions of the wall from the left end and up from the floor. Without a look it keeps the room's paint. */
 export type Part = { id: string; x0: number; x1: number; y0: number; y1: number; look?: string; color?: string }
@@ -20,7 +20,7 @@ export function runs(L: Pick<Level, 'openings' | 'height'>, g: Graph, f: Face): 
     const at = (p: Pt) => (p.x - a.x) * r.x + (p.y - a.y) * r.y; let solid = 0
     for (const e of on) if (e.wall.open) { const x = [at(e.a), at(e.b)].sort((p, q) => p - q); holes.push({ x0: Math.max(0, x[0]), x1: Math.min(s.len, x[1]), y0: 0, y1: L.height, kind: 'open' }) } else solid++
     if (!solid) continue
-    for (const id of new Set(on.filter(e => !e.wall.open).map(e => e.wall.id))) { const w = on.find(e => e.wall.id === id)!.wall, l = dist(w.a, w.b) || 1; for (const o of L.openings) if (o.wall === id) { const x = at({ x: w.a.x + (w.b.x - w.a.x) * o.at / l, y: w.a.y + (w.b.y - w.a.y) * o.at / l }); if (x + o.w / 2 > 1 && x - o.w / 2 < s.len - 1) holes.push({ x0: Math.max(0, x - o.w / 2), x1: Math.min(s.len, x + o.w / 2), y0: o.sill, y1: o.kind === 'half' ? L.height : Math.min(L.height, o.sill + o.h), kind: o.kind, ...(o.shut ? { shut: true } : {}) }) } }
+    for (const id of new Set(on.filter(e => !e.wall.open).map(e => e.wall.id))) { const w = on.find(e => e.wall.id === id)!.wall; for (const o of L.openings) if (o.wall === id) { const x = at(along(w, o.at)); if (x + o.w / 2 > 1 && x - o.w / 2 < s.len - 1) holes.push({ x0: Math.max(0, x - o.w / 2), x1: Math.min(s.len, x + o.w / 2), y0: o.sill, y1: o.kind === 'half' ? L.height : Math.min(L.height, o.sill + o.h), kind: o.kind, ...(o.shut ? { shut: true } : {}) }) } }
     out.push({ a, b, r, n, len: s.len, holes, room: f.room?.id ?? '' })
   }
   seen.set(f, { o: L.openings, h: L.height, runs: out }); return out

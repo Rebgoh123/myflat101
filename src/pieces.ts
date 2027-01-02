@@ -4,6 +4,7 @@ import type { Doc } from './model'
 import helper from '../helper/helper.py?raw'
 import render from '../helper/render.py?raw'
 import setup from '../helper/setup.sh?raw'
+import { box } from './boxes'
 
 /** Furniture made from the person's own photos. It stays in this browser and in project files they export. */
 export type Finish = 'boucle' | 'linen' | 'velvet' | 'wool' | 'leather' | 'oak' | 'walnut' | 'travertine' | 'metal'
@@ -18,7 +19,7 @@ export const pieces = () => [...all.values()].sort((a, b) => b.made - a.made)
 let changed = (_: string) => {}
 export const whenChanged = (f: (k: string) => void) => { changed = f }
 /** Adds a piece to the furniture list, or updates it. */
-export function register(p: Piece) {
+function register(p: Piece) {
   const kind = kindOf(p), def: Def = { kind, name: p.name, cat: MINE, w: p.w, d: p.d, h: p.h, main: 'fabric', second: 'wood', model: kind, turn: p.turn, mine: true, finish: p.finish, finish2: p.finish2, own: p.color, own2: p.color2 }
   if (!files.has(kind)) files.set(kind, URL.createObjectURL(new Blob([p.glb], { type: 'model/gltf-binary' })))
   const i = CATALOG.findIndex(c => c.kind === kind); i < 0 ? CATALOG.unshift(def) : CATALOG[i] = def; DEF[kind] = def; all.set(p.id, p); changed(kind); return kind
@@ -26,11 +27,9 @@ export function register(p: Piece) {
 /** A project can name a piece this browser does not have; it is drawn as a plain block of the same size. */
 export function ensure(d: Doc) { for (const l of d.levels) for (const i of l.items) if (!DEF[i.kind]) DEF[i.kind] = { kind: i.kind, name: 'Missing piece', cat: '', w: i.w, d: i.d, h: i.h, main: 'stone', second: 'stone', missing: true }; return d }
 
-// A database of its own, so an older Myflat101 tab that is still open cannot block it.
-const db = () => new Promise<IDBDatabase>((ok, no) => { const r = indexedDB.open('myflat101-pieces', 1); r.onupgradeneeded = () => r.result.createObjectStore('pieces', { keyPath: 'id' }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) })
-const run = async <T>(m: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>) => { const d = await db(); try { return await new Promise<T>((ok, no) => { const r = f(d.transaction('pieces', m).objectStore('pieces')); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) }) } finally { d.close() } }
+const run = box('myflat101-pieces', 'pieces')
 export const loadPieces = () => run<Piece[]>('readonly', s => s.getAll()).then(l => l.forEach(register)).catch(() => {})
-export const savePiece = (p: Piece) => run('readwrite', s => s.put(p))
+const savePiece = (p: Piece) => run('readwrite', s => s.put(p))
 export const removePiece = async (id: string) => { await run('readwrite', s => s.delete(id)); const k = 'my_' + id, i = CATALOG.findIndex(c => c.kind === k); if (i >= 0) CATALOG.splice(i, 1); all.delete(id) } // rooms that use it keep it until the app is closed
 
 // ---------- project files carry the pieces they use

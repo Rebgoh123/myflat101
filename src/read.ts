@@ -1,11 +1,12 @@
 // Reads a floor plan picture, checks the result against the names printed on it, and looks again at another size when the two do not fit.
 import { readLengths, type Ink } from './dims'
 import { findDB, findToilets, insideOf } from './fixtures'
-import { analyse, dist, emptyLevel, faceAt, inside, project, syncRooms, uid, type Edge, type Face, type Graph, type Item, type Level, type Opening, type Wall } from './model'
+import { along, analyse, dist, emptyLevel, faceAt, inside, project, syncRooms, uid, type Edge, type Face, type Graph, type Item, type Level, type Opening, type Wall } from './model'
 import { readNames } from './rooms'
 import { darker, penGain, readInk, resize, sized, sizeOf, spread, traceWalls } from './trace'
 import { hack, offHome, split } from './walls'
 import { readWords, type Word } from './words'
+import { nap } from './help'
 
 /** One reading. Lengths are in cm; words are placed from 0 to 1 across the picture. */
 export type Look = { w: number; h: number; walls: Wall[]; openings: Opening[]; wc: Item[]; db: Item[]; words: Word[]; ink?: Ink }
@@ -112,7 +113,7 @@ function swing(l: Look, a: { x: number; y: number }, b: { x: number; y: number }
 /** From 0, a door swing or a wall is drawn right there, to 400, nothing is. An open door leaf has a swing beside it too, but is a line itself. */
 function unlikely(l: Look, a: { x: number; y: number }, b: { x: number; y: number }, g: number) { const d = drawn(l, a, b), s = g > 55 && g < 190 && swing(l, a, b) > 0; return s ? /* A swing that lines up only loosely may belong to a door beside this break. */ swing(l, a, b, [0, 6, 12], [0, 6]) > 0 ? 0 : 60 : 400 * (1 - d) }
 /** Breaks between walls that a door may fill, and whatever other looks saw that this one did not. */
-export function patches(l: Look, others: Look[]): Patch[] {
+function patches(l: Look, others: Look[]): Patch[] {
   // In a wide break the door goes where the least of a wall is drawn.
   const spot = (a: { x: number; y: number }, b: { x: number; y: number }, n: number, w: number) => { if (n < w + 60) return n / 2; let best = n / 2, low = 9; for (let m = w / 2 + 12; m <= n - w / 2 - 12; m += 6) { const q = (t: number) => ({ x: a.x + ((b.x - a.x) * t) / n, y: a.y + ((b.y - a.y) * t) / n }), A = q(m - w / 2), B = q(m + w / 2), v = drawn(l, A, B, -9, -3) + drawn(l, A, B, 3, 9); if (v < low - .05) { low = v; best = m } } return best }
   const out: Patch[] = [], W = l.walls.filter(w => flat(w) || tall(w)), door = (wall: string, at: number, w: number): Opening => ({ id: uid(), wall, kind: 'door', at, w, h: 210, sill: 0 })
@@ -148,7 +149,7 @@ export function patches(l: Look, others: Look[]): Patch[] {
   return out
 }
 /** Tries every patch at once, then takes away each one that the named rooms do not need. */
-export function repair(l0: Look, words: Word[], others: Look[]): Look & { /** Patches with little on the drawing to back them. */ far?: number } {
+function repair(l0: Look, words: Word[], others: Look[]): Look & { /** Patches with little on the drawing to back them. */ far?: number } {
   const all = patches(l0, others), put = (l: Look, P: Patch[]): Look => ({ ...l, walls: [...l.walls, ...P.flatMap(p => [...(p.wall ? [p.wall] : []), ...(p.jog ? [p.jog] : [])])], openings: [...l.openings, ...P.flatMap(p => p.ops)] }), sure = all.filter(p => p.sure), l = sure.length ? put(l0, sure) : l0
   const was = judge(l, words); if (was.sound && !was.big && !was.through) return l
   // A wall that is nothing but a doorway was itself a guess, so it has to earn its place again.
@@ -165,7 +166,7 @@ export function repair(l0: Look, words: Word[], others: Look[]): Look & { /** Pa
   return s > was.score ? { ...put(base, P), far: P.filter(p => p.doubt > 270).length } : l
 }
 /** Nobody puts a toilet or another wall in front of a door: what looks like one there is a cistern or a frame. */
-const noDoorBehind = (l: Look): Look => ({ ...l, openings: l.openings.filter(o => { const w = l.walls.find(w => w.id === o.wall); if (w && o.kind !== 'window') { const n = dist(w.a, w.b) || 1, at = (m: number) => ({ x: w.a.x + ((w.b.x - w.a.x) * m) / n, y: w.a.y + ((w.b.y - w.a.y) * m) / n }), hor = flat(w); if (l.walls.some(v => v !== w && flat(v) === hor && (hor || tall(v)) && [-.25, 0, .25].every(z => project(at(o.at + z * o.w), v.a, v.b).d < (v.t + w.t) / 2 + 6 && !l.openings.some(q => q.wall === v.id && q.kind !== 'window')))) return false } return !w || o.kind === 'window' || !l.wc.some(i => { const q = project(i, w.a, w.b); return q.d < w.t / 2 + i.d / 2 + 12 && Math.abs(q.t * dist(w.a, w.b) - o.at) < o.w / 2 + 5 }) }) })
+const noDoorBehind = (l: Look): Look => ({ ...l, openings: l.openings.filter(o => { const w = l.walls.find(w => w.id === o.wall); if (w && o.kind !== 'window') { const at = (m: number) => along(w, m), hor = flat(w); if (l.walls.some(v => v !== w && flat(v) === hor && (hor || tall(v)) && [-.25, 0, .25].every(z => project(at(o.at + z * o.w), v.a, v.b).d < (v.t + w.t) / 2 + 6 && !l.openings.some(q => q.wall === v.id && q.kind !== 'window')))) return false } return !w || o.kind === 'window' || !l.wc.some(i => { const q = project(i, w.a, w.b); return q.d < w.t / 2 + i.d / 2 + 12 && Math.abs(q.t * dist(w.a, w.b) - o.at) < o.w / 2 + 5 }) }) })
 /** Sizes at which the pen lines of most plans come out clean, in cm to a pixel. */
 const SIZES = [1.7, 1.95, 1.5, 2.2, 1.3, 1.1]
 const near = (a: { x: number; y: number }, b: { x: number; y: number }, r: number) => Math.abs(a.x - b.x) < r && Math.abs(a.y - b.y) < r
@@ -189,7 +190,7 @@ export async function readPicture(src: string, known: number | undefined, on: ()
   const blind = marks(words, looks[0].w, looks[0].h).length < 3; if (blind) best = { ...best, l: looks[0] }
   else for (const s of SIZES) {
     if (best.full || best.sound && !best.through && looks.length > 2 || !on()) break; const W = Math.round(looks[0].w / s); if (W < 500 || W > im.width * 2.6 || W > 3400 || tried.some(t => Math.abs(t / W - 1) < .06)) continue; tried.push(W)
-    await new Promise(r => setTimeout(r)); add(await look(await sized(src, W), looks[0].w)); best = pick()
+    await nap(); add(await look(await sized(src, W), looks[0].w)); best = pick()
   }
   if (!blind && !best.sound && looks.length > 1 && on()) { fixed[0] = mend(looks[0]); fixed[1] = mend(looks[1]); best = top() }
   // A window that most of the other looks saw in a wall belongs there.

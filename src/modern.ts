@@ -3,14 +3,14 @@ import { capped } from './modern-cache'
 import type { Item, Palette } from './model'
 import { glow, plain, surface } from './materials'
 import { plump } from './soft'
+import { shapeOf } from './shape'
 
 /** Today's furniture shapes: low soft sofas, oval tables, padded chairs, paper and glass lamps. Metres, standing on the floor. */
-export const SOFAS = ['soft', 'curve', 'slim', 'block'] as const
 const NEW = new Set(['tableO', 'tableL', 'chairU', 'tub', 'pebble', 'slabC', 'lantern', 'globes', 'disc', 'lampP', 'lampM'])
 const FORMS: Record<string, string> = { sofa2: 'soft curve slim block', sofa3: 'soft curve slim block', sofaL: 'soft curve slim block', bedK: 'padded low', bedQ: 'padded low', bedS: 'padded low', tvunit: 'float', rug: 'plain', rugR: 'plain' }
 export const shapedHere = (i: Pick<Item, 'kind' | 'form' | 'grain'>) => NEW.has(i.kind) || i.kind === 'drum' && !!i.grain || !!i.form && !!FORMS[i.kind]?.split(' ').includes(i.form)
 
-const mesh = (k: string, make: () => { P: number[]; N: number[]; U: number[]; I: number[] }) => capped(k, () => { const { P, N, U, I } = make(), g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); g.setIndex(I); return g })
+const mesh = (k: string, make: () => { P: number[]; N: number[]; U: number[]; I: number[] }) => capped(k, () => { const { P, N, U, I } = make(), g = shapeOf(P, U, I, N); return g })
 /** A block with a rounded outline seen from above (`R`), soft edges (`r`) and a filled top (`crown`). Centred. */
 export function soft(w: number, h: number, d: number, R: number, r: number, crown = 0) {
   R = Math.min(R, w / 2 - .001, d / 2 - .001); r = Math.min(r, h / 2 - .0005, R * .98)

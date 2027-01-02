@@ -10,8 +10,9 @@ import { DEF, type Role } from './catalog'
 import { assetUrl, carries } from './files'
 import { pieceUrl, whenChanged } from './pieces'
 import { blade, branches, draped, fluted, garment, pampas, plump } from './soft'
-import { cloth, floorMat, slat, stripes, gloss, glass, glow, lit, mirror, plain, roleMat, slabMat, sheer, voile, surface, dyed, fitted, woven, stoneTile, smoked, wash } from './materials'
+import { floorMat, slat, gloss, glass, glow, lit, mirror, plain, roleMat, slabMat, sheer, voile, surface, dyed, fitted, woven, stoneTile, smoked, wash } from './materials'
 import { COVERED, PARTS3D } from './fabrics'
+import { shapeOf } from './shape'
 
 const MODELS = import.meta.glob('./assets/models/*.glb', { query: '?url', eager: true, import: 'default' }) as Record<string, string>
 const loaded = new Map<string, THREE.Group>(), waiting = new Map<string, Promise<void>>()
@@ -75,7 +76,7 @@ function plank(W: number, D: number, l: number, r: number, x0: number, x1: numbe
   let u = a; for (let i = 1; i < F.length; i++) { const e = Math.hypot(F[i].x - F[i - 1].x, F[i].z - F[i - 1].z); quad(F[i - 1], F[i], nor(F[i - 1].x), nor(F[i].x), u, u + e); u += e }
   const A = { x: a, z: back }, B = { x: b, z: back }; if (F[F.length - 1].z - back > 1e-4) quad(F[F.length - 1], B, [1, 0], [1, 0], u, u + F[F.length - 1].z - back); if (F[0].z - back > 1e-4) quad(A, F[0], [-1, 0], [-1, 0], a - F[0].z + back, a); quad(B, A, [0, -1], [0, -1], b, a)
   for (let i = 1; i < F.length; i++) for (const [y, n] of [[y1, 1], [y0, -1]]) { const p = F[i - 1], k = F[i], c = [[p.x, p.z], [k.x, k.z], [k.x, back], [p.x, p.z], [k.x, back], [p.x, back]]; if (n < 0) c.reverse(); for (const [x, z] of c) { P.push(x, y, z); N.push(0, n, 0); U.push(z * ku, x * kv) } }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); return g
+  const g = shapeOf(P, U, undefined, N); return g
 }
 /** A thin front that follows the rounded ends, such as a bent door. */
 function bent(W: number, D: number, l: number, r: number, x0: number, x1: number, y0: number, y1: number, th: number) {
@@ -87,7 +88,7 @@ function bent(W: number, D: number, l: number, r: number, x0: number, x1: number
     quad([p(A.o, y0), p(B.o, y0), p(B.o, y1), p(A.o, y1)], [n0, n1, n1, n0], [[u * 2, v(y0)], [(u + e) * 2, v(y0)], [(u + e) * 2, v(y1)], [u * 2, v(y1)]]); quad([p(B.i, y0), p(A.i, y0), p(A.i, y1), p(B.i, y1)], [m1, m0, m0, m1], [[u, 0], [u, 0], [u, 1], [u, 1]])
     quad([p(A.o, y1), p(B.o, y1), p(B.i, y1), p(A.i, y1)], Array(4).fill([0, 1, 0]), Array(4).fill([u, v(y1)])); quad([p(A.i, y0), p(B.i, y0), p(B.o, y0), p(A.o, y0)], Array(4).fill([0, -1, 0]), Array(4).fill([u, v(y0)])); u += e }
   for (const [e, s] of [[at[0], -1], [at[at.length - 1], 1]] as const) { const q = [[e.i[0], y0, e.i[1]], [e.o[0], y0, e.o[1]], [e.o[0], y1, e.o[1]], [e.i[0], y1, e.i[1]]], n = [s * e.n[1], 0, -s * e.n[0]]; if (s > 0) q.reverse(); quad(q, Array(4).fill(n), Array(4).fill([u, 0])) }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); return g
+  const g = shapeOf(P, U, undefined, N); return g
 }
 /** Rounded box; `puff` swells the faces like a filled cushion. Metres. */
 export function rbox(w: number, h: number, d: number, r = .006, puff = 0) {
@@ -316,7 +317,7 @@ export function build(it: Item, pal: Palette, clip?: Pt[]): THREE.Group {
       // Bentwood dining chair: tapered round legs, padded seat, one steam-bent rail wrapping the back.
       const sh = H * .56, lx = W / 2 - .035, zf = D / 2 - .045, zb = -D / 2 + .07; for (const x of [-1, 1]) { add(cyl(.0165, .011, sh, 20), sec, x * lx, sh / 2, zf, .03, 0, x * .035); const g = add(cyl(.0125, .0155, H * .93, 20), sec, x * lx, H * .465, zb, -.055, 0, x * .03); void g }
       for (const z of [zf, zb]) b(sec, lx * 2 - .02, .04, .018, 0, sh - .055, z, .004); for (const x of [-1, 1]) b(sec, .018, .04, zf - zb, x * lx, sh - .055, (zf + zb) / 2, .004); b(main, W - .025, .045, D - .09, 0, sh - .015, .015, .02, .01)
-      const k = `rail${W},${D}`; let g = geo.get(k); if (!g) { const N = 48, pts: [number, number][] = []; for (let i = 0; i <= N; i++) { const a = ((i / N) * 2 - 1) * 1.72; pts.push([Math.sin(a) * (W / 2 - .005), -Math.cos(a) * .15]) } const pos: number[] = [], uv: number[] = [], ix: number[] = [], S = 16; pts.forEach(([x, z], i) => { const p = pts[Math.max(0, i - 1)], q = pts[Math.min(N, i + 1)], l = Math.hypot(q[0] - p[0], q[1] - p[1]), nx = (q[1] - p[1]) / l, nz = -(q[0] - p[0]) / l, e = Math.abs(i / N * 2 - 1), hh = .046 * (1 - .55 * e * e), tk = .011 * Math.min(1, (1 - e) * 14 + .15); for (let s = 0; s <= S; s++) { const a = (s / S) * Math.PI * 2, c = Math.sign(Math.cos(a)) * Math.pow(Math.abs(Math.cos(a)), .6), d = Math.sign(Math.sin(a)) * Math.pow(Math.abs(Math.sin(a)), .6); pos.push(x + nx * c * tk, d * hh, z + nz * c * tk); uv.push(d * hh, i / N * .9) } }); for (let i = 0; i < N; i++) for (let s = 0; s < S; s++) { const a = i * (S + 1) + s, b2 = a + S + 1; ix.push(a, a + 1, b2, a + 1, b2 + 1, b2) } g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(ix); g.computeVertexNormals(); geo.set(k, g) }
+      const k = `rail${W},${D}`; let g = geo.get(k); if (!g) { const N = 48, pts: [number, number][] = []; for (let i = 0; i <= N; i++) { const a = ((i / N) * 2 - 1) * 1.72; pts.push([Math.sin(a) * (W / 2 - .005), -Math.cos(a) * .15]) } const pos: number[] = [], uv: number[] = [], ix: number[] = [], S = 16; pts.forEach(([x, z], i) => { const p = pts[Math.max(0, i - 1)], q = pts[Math.min(N, i + 1)], l = Math.hypot(q[0] - p[0], q[1] - p[1]), nx = (q[1] - p[1]) / l, nz = -(q[0] - p[0]) / l, e = Math.abs(i / N * 2 - 1), hh = .046 * (1 - .55 * e * e), tk = .011 * Math.min(1, (1 - e) * 14 + .15); for (let s = 0; s <= S; s++) { const a = (s / S) * Math.PI * 2, c = Math.sign(Math.cos(a)) * Math.pow(Math.abs(Math.cos(a)), .6), d = Math.sign(Math.sin(a)) * Math.pow(Math.abs(Math.sin(a)), .6); pos.push(x + nx * c * tk, d * hh, z + nz * c * tk); uv.push(d * hh, i / N * .9) } }); for (let i = 0; i < N; i++) for (let s = 0; s < S; s++) { const a = i * (S + 1) + s, b2 = a + S + 1; ix.push(a, a + 1, b2, a + 1, b2 + 1, b2) } g = shapeOf(pos, uv, ix); geo.set(k, g) }
       const r = add(g, sec, 0, H * .945, -D / 2 + .165); r.rotation.x = -.06; break
     }
     case 'stool': add(rbox(W, .06, D, .028, .012), main, 0, H - .03); legs(sec, H - .05, .06, .06, .011); b(sec, W - .1, .012, .012, 0, .22, D / 2 - .06); b(sec, W - .1, .012, .012, 0, .22, -D / 2 + .06); break

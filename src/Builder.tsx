@@ -2,7 +2,7 @@ import { tap } from './tap'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import * as I from 'lucide-react'
 import { create } from 'zustand'
-import { Color, engineRef, Modal, Num, Step } from './App'
+import { Color, Modal, Num, Step } from './App'
 import { saveLook, type Like } from './looks'
 import { arcs, deepen, FILLS, MOST, plan, sane, SHUT, stands, STARTS, usual, type Box, type Fill, type Make } from './make'
 import { overlap, uid, type Item } from './model'
@@ -10,9 +10,10 @@ import { DEF, nameOf } from './catalog'
 import { CLEAR, concealing, lineUp, shelterDoor, type Spot } from './conceal'
 import { added } from './flow'
 import { useStore } from './store'
+import { picture } from './bits'
 
 /** Open with nothing to start a new piece, or with one from the room to change it. */
-export const useBuilder = create<{ open: boolean; item?: Item }>(() => ({ open: false }))
+const useBuilder = create<{ open: boolean; item?: Item }>(() => ({ open: false }))
 export const build = (item?: Item) => useBuilder.setState({ open: true, item })
 type Draft = { w: number; d: number; h: number; make: Make; color: string; color2: string; color3?: string; grain?: false; curve?: 'left' | 'right' | 'both'; bend?: number }
 const NAME: Record<Fill, string> = { open: 'Shelves', door: 'Door', glass: 'Glass door', drawer: 'Drawers', rail: 'Hanging rail', tv: 'TV panel', hidden: 'Hidden door', gap: 'Empty space' }
@@ -43,7 +44,7 @@ export function Front({ q, on, pick, move }: { q: Draft; on?: [number, number]; 
 }
 function usePicture(q: Draft | null, w: number, h: number) {
   const pal = useStore(s => s.doc!.style), [src, setSrc] = useState(''), key = q && JSON.stringify([q, pal.wood, pal.metal])
-  useEffect(() => { if (!q) return; let off = false; const t = setTimeout(async () => { try { const [{ thumbnail, loadSky }, { texturesReady }] = await Promise.all([import('./engine'), import('./materials')]), sky = engineRef.current?.env ?? await loadSky(); if (off) return; thumbnail(item(q), pal, sky, w, h); await texturesReady(); if (!off) setSrc(thumbnail(item(q), pal, sky, w, h)) } catch (e) { console.error(e) } }, 90); return () => { off = true; clearTimeout(t) } }, [key]); return src
+  useEffect(() => { if (!q) return; let off = false; const t = setTimeout(async () => { try { const u = await picture(item(q), pal, w, h, () => off); if (u) setSrc(u) } catch (e) { console.error(e) } }, 90); return () => { off = true; clearTimeout(t) } }, [key]); return src
 }
 function StartCard({ s, go }: { s: (typeof STARTS)[number]; go: () => void }) { const src = usePicture({ ...s.size, make: s.make, grain: s.grain, color: s.color!, color2: s.color2!, ...(s.color3 ? { color3: s.color3 } : {}) }, 330, 250); return <button onClick={go}><span className="pic">{src ? <img src={src} alt="" /> : <I.LoaderCircle className="spin" size={18} />}</span><b>{s.name}</b></button> }
 

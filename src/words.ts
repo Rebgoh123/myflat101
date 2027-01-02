@@ -1,5 +1,5 @@
 // Reads the room names printed on a floor plan by comparing word shapes, with no AI and nothing sent anywhere.
-import { comps, readDigit, sheet, type Comp, type Ink } from './dims'
+import { comps, even, readDigit, sheet, type Comp, type Ink } from './dims'
 import type { Pt } from './model'
 
 export type Word = Pt & { /** What it says, in capitals. */ t: string; /** A number printed after it, as in BEDROOM 2. */ n?: string }
@@ -10,9 +10,7 @@ const GH = 14, PER = 9
 function print(p: Ink, x0: number, y0: number, x1: number, y1: number, n: number) {
   const g = new Float32Array(n * GH), w = x1 - x0 + 1, h = y1 - y0 + 1
   for (let j = 0; j < GH; j++) for (let i = 0; i < n; i++) { let s = 0, c = 0; for (let v = 0; v < 3; v++) for (let u = 0; u < 3; u++) { const x = Math.min(p.w - 1, x0 + Math.floor(((i + (u + .5) / 3) / n) * w)), y = Math.min(p.h - 1, y0 + Math.floor(((j + (v + .5) / 3) / GH) * h)); s += p.d[y * p.w + x]; c++ } g[j * n + i] = s / c / 255 }
-  const o = new Float32Array(g.length); let m = 0
-  for (let j = 0; j < GH; j++) for (let i = 0; i < n; i++) { let s = 0, t = 0; for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) { const a = i + u, b = j + v; if (a < 0 || b < 0 || a >= n || b >= GH) continue; const q = u || v ? .5 : 1; s += g[b * n + a] * q; t += q } o[j * n + i] = s / t; m += s / t }
-  m /= o.length; let e = 0; for (let k = 0; k < o.length; k++) { o[k] -= m; e += o[k] ** 2 } e = Math.sqrt(e) || 1; for (let k = 0; k < o.length; k++) o[k] /= e; return o
+  return even(g, n, GH)
 }
 type Tpl = { t: string; r: number; n: number; g: Float32Array }
 let bank: Tpl[] | undefined

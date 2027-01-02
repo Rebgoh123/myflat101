@@ -24,7 +24,7 @@ export type Front = 'panel' | 'doors' | 'slats' | 'shelves'
 /** What a worktop is made of. */
 export type Slab = 'sintered' | 'quartz' | 'marble' | 'granite' | 'wood'
 export type Item = { /** Carpentry that came with a suggested theme, so another theme may replace it. */ auto?: boolean; /** The top of a counter or low cabinet. */ slab?: Slab; slabc?: string; id: string; kind: string; x: number; y: number; rot: number; w: number; d: number; h: number; elev: number; color?: string; color2?: string; /** A newer shape for the same piece, chosen by the theme: see modern.ts. */ form?: string; /** What a floor area is made of. */ floor?: FloorKind; /** Custom box-up: what the front looks like, and wood grain instead of paint. */ front?: Front; grain?: boolean; cuts?: Cut[]; /** Stands on its own instead of on a wall. */ loose?: boolean; /** Which ends have a rounded front corner, and its radius in cm. */ curve?: 'left' | 'right' | 'both'; bend?: number; /** Doors without handles, and how tall the separate row of doors along the top is. */ plain?: boolean; top?: number; /** Where one door ends and the next begins, in cm from the left. */ seams?: number[]; /** Cabinet fronts: what each part is, the handles, and whether everything is shown open. */ leaves?: Leaf[]; /** The curved end may be wider than the piece is deep. */ oval?: boolean; /** The width `seams` were set at, so they keep their proportions, and level lines that split one door into two: `x` as a share of the width, `y` in cm. */ span?: number; rows?: { x: number; y: number }[]; pull?: 'knob'; ajar?: boolean; /** Built-in wardrobe: the open shelf is a dressing table with a mirror. */ vanity?: boolean; /** Upholstery cloth, a second thread colour, and cushions. */ fabric?: string; fleck?: string; color3?: string; /** Built-in wardrobe: which end has the open shelf, where it opens to, how wide it is, and the number of doors. */ bay?: 'left' | 'right' | 'none'; opens?: 'front' | 'side' | 'both'; bayW?: number; doors?: number; /** Built-in wardrobe: doors that slide past each other, for where there is no room to swing one open. */ sliding?: boolean; /** Stays put: furnishing works around it. */ lock?: boolean; /** Sofas, as seen from the front: the side a corner sofa turns to, a backrest along that side too, and an end with no arm or back. */ side?: 'left' | 'right'; corner?: boolean; end?: 'left' | 'right'; /** Built by the person from sections. */ make?: Make; /** Its own name, such as the shop's, and the line of the buying list it belongs to. */ title?: string; want?: string }
-export type Underlay = { src: string; x: number; y: number; w: number; h: number; opacity: number; visible: boolean; scaled?: boolean; /** Words printed on it, placed as shares of its width and height. */ words?: import('./words').Word[] }
+type Underlay = { src: string; x: number; y: number; w: number; h: number; opacity: number; visible: boolean; scaled?: boolean; /** Words printed on it, placed as shares of its width and height. */ words?: import('./words').Word[] }
 export type Level = { id: string; name: string; height: number; walls: Wall[]; openings: Opening[]; rooms: Room[]; items: Item[]; underlay?: Underlay; /** Walls with their own paint or finishes. */ faces?: import('./faces').WallFace[]; /** Once a layout is chosen: the walls before any layout, the walls this one was made from, and what it made. */ first?: Record<'own' | 'base' | 'now', { walls: Wall[]; openings: Opening[]; rooms: Room[] }> }
 export type Doc = { v: 1; id: string; name: string; updated: number; style: Palette; myStyles: Palette[]; levels: Level[]; /** Shop pieces that came with this project. */ looks?: unknown[]; patterns?: Pattern[]; /** Furniture the person is thinking of buying. */ wants?: import('./wants').Want[] }
 
@@ -75,7 +75,7 @@ export function simplify(poly: Pt[]) {
   }
   return p
 }
-export function innerPoint(poly: Pt[]): Pt {
+function innerPoint(poly: Pt[]): Pt {
   const xs = poly.map(p => p.x), ys = poly.map(p => p.y)
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys)
   let best = poly[0], bd = -1
@@ -169,6 +169,19 @@ export function syncRooms(level: Level) {
   level.openings = level.openings.filter(o => level.walls.some(w => w.id === o.wall))
 }
 export const faceAt = (g: Graph, p: Pt) => g.faces.find(f => inside(p, f.poly))
+
+// ---------- where things are on a wall
+type Ends = { a: Pt; b: Pt }
+/** Which way a wall runs, as a step of 1 cm. */
+export const unit = (w: Ends): Pt => { const n = dist(w.a, w.b) || 1; return { x: (w.b.x - w.a.x) / n, y: (w.b.y - w.a.y) / n } }
+/** The place `t` cm along a wall. */
+export const along = (w: Ends, t: number): Pt => { const n = dist(w.a, w.b) || 1; return { x: w.a.x + ((w.b.x - w.a.x) * t) / n, y: w.a.y + ((w.b.y - w.a.y) * t) / n } }
+/** An opening's wall, the way that wall runs, and the middle of the opening. */
+export const placed = (L: { walls: Wall[] }, o: { wall: string; at: number }) => { const w = L.walls.find(w => w.id === o.wall); return w ? { w, u: unit(w), c: along(w, o.at) } : null }
+/** What is on the two sides of a place on a wall, `off` cm away from its middle line. */
+export const bothSides = (g: Graph, p: Pt, u: Pt, off: number) => [1, -1].map(k => faceAt(g, { x: p.x - u.y * k * off, y: p.y + u.x * k * off }))
+/** A wall, or one side of a room, as a block `d` cm thick. */
+export const asRect = (w: Ends, d: number): Rect => ({ x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2, w: dist(w.a, w.b), d, rot: (Math.atan2(w.b.y - w.a.y, w.b.x - w.a.x) * 180) / Math.PI })
 export const roomPalette = (doc: Doc, room?: Room) => room?.style ?? doc.style
 export const roomFloor = (doc: Doc, room?: Room) => {
   const p = roomPalette(doc, room), wet = room && isWet(room.type)
@@ -212,14 +225,16 @@ export function bounds(level: Level) {
   const p = level.walls.flatMap(w => { const L = dist(w.a, w.b) || 1, x = (Math.abs(w.b.y - w.a.y) / L) * w.t / 2, y = (Math.abs(w.b.x - w.a.x) / L) * w.t / 2; return [w.a, w.b].flatMap(q => [{ x: q.x - x, y: q.y - y }, { x: q.x + x, y: q.y + y }]) })
   if (level.underlay && !p.length) { const u = level.underlay; p.push({ x: u.x, y: u.y }, { x: u.x + u.w, y: u.y + u.h }) }
   if (!p.length) return { x0: 0, y0: 0, x1: 900, y1: 650 }
-  return { x0: Math.min(...p.map(q => q.x)), y0: Math.min(...p.map(q => q.y)), x1: Math.max(...p.map(q => q.x)), y1: Math.max(...p.map(q => q.y)) }
+  return extent(p)
 }
 
+/** Where each line crosses the one before it. */
+const meets = (L: { u: Pt; p: Pt }[]): Pt[] => L.map((l, i) => { const k = L[(i + L.length - 1) % L.length], c = k.u.x * l.u.y - k.u.y * l.u.x; if (Math.abs(c) < 1e-3) return l.p; const t = ((l.p.x - k.p.x) * l.u.y - (l.p.y - k.p.y) * l.u.x) / c; return { x: k.p.x + k.u.x * t, y: k.p.y + k.u.y * t } })
 /** The floor a room really has, wall face to wall face, with each side's length. */
 export function clearSides(g: Graph, f: Face): { poly: Pt[]; sides: { a: Pt; b: Pt; len: number }[] } {
   const P = simplify(f.poly), n = P.length, sg = signedArea(P) > 0 ? 1 : -1, wt = (a: Pt, b: Pt) => { const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, L = dist(a, b) || 1; return Math.max(0, ...g.edges.filter(e => { const l = dist(e.a, e.b) || 1; return Math.abs((e.b.x - e.a.x) * (b.y - a.y) - (e.b.y - e.a.y) * (b.x - a.x)) / (l * L) < .05 && [.15, .5, .85].some(t => project({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }, e.a, e.b).d < 3) || project(m, e.a, e.b).d < 1 }).map(e => e.wall.t / 2)) }
   const lines = P.map((a, i) => { const b = P[(i + 1) % n], L = dist(a, b) || 1, u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L }, t = wt(a, b); return { u, p: { x: a.x - u.y * t * sg, y: a.y + u.x * t * sg } } })
-  const poly = lines.map((l, i) => { const k = lines[(i + n - 1) % n], c = k.u.x * l.u.y - k.u.y * l.u.x; if (Math.abs(c) < 1e-3) return l.p; const t = ((l.p.x - k.p.x) * l.u.y - (l.p.y - k.p.y) * l.u.x) / c; return { x: k.p.x + k.u.x * t, y: k.p.y + k.u.y * t } })
+  const poly = meets(lines)
   return { poly, sides: poly.map((a, i) => ({ a, b: poly[(i + 1) % n], len: dist(a, poly[(i + 1) % n]) })) }
 }
 export const extent = (p: Pt[]) => ({ x0: Math.min(...p.map(q => q.x)), y0: Math.min(...p.map(q => q.y)), x1: Math.max(...p.map(q => q.x)), y1: Math.max(...p.map(q => q.y)) })
@@ -245,7 +260,7 @@ export function spans(P: Pt[]): Span[] {
 /** A room's outline moved in by `d` cm on every side, or nothing when it is too narrow for that. */
 export function inset(P: Pt[], d: number): Pt[] | null {
   const n = P.length, sg = signedArea(P) > 0 ? 1 : -1, L = P.map((a, i) => { const b = P[(i + 1) % n], l = dist(a, b) || 1, u = { x: (b.x - a.x) / l, y: (b.y - a.y) / l }; return { u, p: { x: a.x - u.y * d * sg, y: a.y + u.x * d * sg } } })
-  const Q = L.map((l, i) => { const k = L[(i + n - 1) % n], c = k.u.x * l.u.y - k.u.y * l.u.x; if (Math.abs(c) < 1e-3) return l.p; const t = ((l.p.x - k.p.x) * l.u.y - (l.p.y - k.p.y) * l.u.x) / c; return { x: k.p.x + k.u.x * t, y: k.p.y + k.u.y * t } })
+  const Q = meets(L)
   return Q.every((q, i) => { const r = Q[(i + 1) % n]; return inside(q, P) && (r.x - q.x) * L[i].u.x + (r.y - q.y) * L[i].u.y > 20 }) ? Q : null
 }
 /** The biggest straight-sided area inside a room, so a corridor or corner left over never spoils the design. */
@@ -256,7 +271,7 @@ export function mainArea(P: Pt[]): Pt[] | null {
   for (let i = 0; i < X.length; i++) for (let k = X.length - 1; k > i; k--) for (let j = 0; j < Y.length; j++) for (let l = Y.length - 1; l > j; l--) { const w = X[k] - X[i], h = Y[l] - Y[j], A = w * h * Math.min(1, Math.min(w, h) / 150); if (A <= best || !inside({ x: (X[i] + X[k]) / 2, y: (Y[j] + Y[l]) / 2 }, Q) || cut(X[i] + 2, Y[j] + 2, X[k] - 2, Y[l] - 2)) continue; best = A; R = [X[i], Y[j], X[k], Y[l]] }
   return R && [[R[0], R[1]], [R[2], R[1]], [R[2], R[3]], [R[0], R[3]]].map(([x, y]) => ({ x: x * c - y * s, y: x * s + y * c }))
 }
-export type Lowered = { drop: number; full: boolean; areas: { out: Pt[]; hole?: Pt[] }[]; lights: { a: Pt; b: Pt; n: Pt }[]; /** How many walls a strip can run along. */ walls: number }
+type Lowered = { drop: number; full: boolean; areas: { out: Pt[]; hole?: Pt[] }[]; lights: { a: Pt; b: Pt; n: Pt }[]; /** How many walls a strip can run along. */ walls: number }
 const known = new WeakMap<Face, { c: Ceiling; H: number; v: Lowered }>()
 /** The lowered parts of a room's ceiling in cm: solid areas, and the lines where hidden lights shine in. */
 export function lowered(g: Graph, f: Face, H: number): Lowered | null {

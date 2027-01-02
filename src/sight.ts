@@ -1,11 +1,11 @@
 // What you look at from a doorway or from the end of a bed, worked out on the walls: walls stop the view, open doors do not.
-import { dist, faceAt, type Graph, type Level, type Opening, type Pt, type Rect } from './model'
+import { bothSides, dist, placed, type Graph, type Level, type Opening, type Pt, type Rect } from './model'
 type Gate = { o: Opening; x: number; y: number; u: Pt; n: Pt; t: number; pass: boolean; bath: boolean; out: boolean }
 export type Line = { a: Pt; b: Pt; gate: Gate }
 export type Sight = { gates: Gate[]; lines: Line[]; cast: (p: Pt, d: Pt, far?: number) => number; /** The openings met going straight on from a point, nearest first. */ meets: (p: Pt, d: Pt) => { gate: Gate; at: number }[] }
 
 export function sight(L: Level, g: Graph): Sight {
-  const gates: Gate[] = L.openings.flatMap(o => { const w = L.walls.find(w => w.id === o.wall); if (!w) return []; const l = dist(w.a, w.b) || 1, u = { x: (w.b.x - w.a.x) / l, y: (w.b.y - w.a.y) / l }, n = { x: -u.y, y: u.x }, x = w.a.x + u.x * o.at, y = w.a.y + u.y * o.at, S = [1, -1].map(k => faceAt(g, { x: x + n.x * k * (w.t / 2 + 10), y: y + n.y * k * (w.t / 2 + 10) })); return [{ o, x, y, u, n, t: w.t, pass: !o.shut && o.kind !== 'window' && o.kind !== 'half', bath: S.some(f => f?.room?.type === 'bath'), out: S.some(f => !f) }] })
+  const gates: Gate[] = L.openings.flatMap(o => { const P = placed(L, o); if (!P) return []; const { w, u, c } = P, n = { x: -u.y, y: u.x }, S = bothSides(g, c, u, w.t / 2 + 10); return [{ o, ...c, u, n, t: w.t, pass: !o.shut && o.kind !== 'window' && o.kind !== 'half', bath: S.some(f => f?.room?.type === 'bath'), out: S.some(f => !f) }] })
   const solid = L.walls.filter(w => !w.open).flatMap(w => {
     const l = dist(w.a, w.b); if (l < 1) return []; const at = (t: number) => ({ x: w.a.x + (w.b.x - w.a.x) * t / l, y: w.a.y + (w.b.y - w.a.y) * t / l }), out: [Pt, Pt][] = []; let t = 0
     for (const o of gates.filter(q => q.pass && q.o.wall === w.id).sort((a, b) => a.o.at - b.o.at)) { if (o.o.at - o.o.w / 2 > t) out.push([at(t), at(o.o.at - o.o.w / 2)]); t = Math.max(t, o.o.at + o.o.w / 2) } if (t < l) out.push([at(t), w.b]); return out

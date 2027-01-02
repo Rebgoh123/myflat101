@@ -5,6 +5,7 @@ import { faceOf, GROUPS, LAYOUTS, lines, LOOK, lookName, LOOKS, openFace, runs, 
 import { PAINTS, paintOf } from './paints'
 import { useStore } from './store'
 import { Code, Dye } from './Own'
+import { HoleMark } from './bits'
 
 const pic = (look: string, color: string) => import('./materials').then(m => m.lookPic(look, color))
 const usePic = (look?: string, color?: string) => { const [u, set] = useState(''); useEffect(() => { let off = false; set(''); if (look && color && look !== 'paint') pic(look, color).then(v => { if (!off) set(v) }).catch(() => {}); return () => { off = true } }, [look, color]); return u }
@@ -23,7 +24,7 @@ export function WallFront({ run, H, parts, base, on, pick, drag }: { run: Run; H
   const move = (e: React.PointerEvent) => { const h = hold.current; if (!h || !drag) return; const r = ref.current!.getBoundingClientRect(), v = h.k === 'x' ? (e.clientX - r.x) / r.width : 1 - (e.clientY - r.y) / r.height; h.at = drag(h.k, h.at, clamp(v, 0, 1), h.first); h.first = false }
   return <svg ref={ref} className="front" style={{ aspectRatio: `${W} / ${H}` }} viewBox={`0 0 ${W} ${H}`} role="group" aria-label={`Wall, ${metres(W)} wide and ${metres(H)} high`} onPointerMove={move} onPointerUp={() => { hold.current = null }}>
     {parts.map((p, i) => <Bit key={p.id} p={p} W={W} H={H} base={base} n={i} id={id} on={on === p.id} px={px} pick={pick && (() => pick(p.id))} />)}
-    {run.holes.map((h, i) => <g key={i} className="hole"><rect x={h.x0} y={H - h.y1} width={h.x1 - h.x0} height={h.y1 - h.y0} />{h.kind === 'window' && <path d={`M${(h.x0 + h.x1) / 2} ${H - h.y1}V${H - h.y0}`} />}{h.kind === 'door' && <circle cx={h.x1 - 9} cy={H - 100} r={3} />}</g>)}
+    {run.holes.map((h, i) => <HoleMark key={i} h={h} H={H} bars />)}
     {on && parts.filter(p => p.id === on).map(p => <rect key="on" className="sel" x={p.x0 * W + px} y={(1 - p.y1) * H + px} width={Math.max(1, (p.x1 - p.x0) * W - 2 * px)} height={Math.max(1, (p.y1 - p.y0) * H - 2 * px)} strokeWidth={px * 2.6} />)}
     {drag && lines(parts).map((l, i) => { const v = l.x !== undefined, q = v ? { x1: l.x! * W, x2: l.x! * W, y1: (1 - l.to) * H, y2: (1 - l.from) * H } : { x1: l.from * W, x2: l.to * W, y1: (1 - l.y!) * H, y2: (1 - l.y!) * H }, mx = (q.x1 + q.x2) / 2, my = (q.y1 + q.y2) / 2; return <g key={i} className={'cutline ' + (v ? 'v' : 'h')} onPointerDown={e => { ref.current!.setPointerCapture(e.pointerId); hold.current = { k: v ? 'x' : 'y', at: v ? l.x! : l.y!, first: true } }}><line {...q} strokeWidth={px * 14} stroke="transparent" /><line {...q} strokeWidth={px * 1.4} stroke="#fff" /><circle cx={mx} cy={my} r={px * 5.5} strokeWidth={px * 1.4} /></g> })}
   </svg>

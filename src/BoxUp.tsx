@@ -4,6 +4,7 @@ import { clamp, metres, uid, type Cut, type Graph, type Item, type Level } from 
 import { another, bends, cells, clash, cutsOf, hides, onRun, panels, SHAPES, shapeUp, stick, stretch, wallOf } from './carpentry'
 import type { Run } from './faces'
 import { useStore } from './store'
+import { HoleMark } from './bits'
 
 type Grab = { t: 'move' | 'l' | 'r' | 't' | 'cut' | 'size'; id?: string; sx?: number; sy?: number; px: number; py: number; it: Item; at: number; first: boolean }
 const DOT = 5.5
@@ -13,7 +14,7 @@ const outline = (c: Cut, x: number, y: number) => {
   return c.shape === 'round' ? `M${x} ${y + h / 2}a${w / 2} ${h / 2} 0 0 1 ${w} 0a${w / 2} ${h / 2} 0 0 1 ${-w} 0z` : c.shape === 'arch' ? `M${x} ${y + h}V${y + a}a${w / 2} ${a} 0 0 1 ${w} 0V${y + h}z` : r ? `M${x + r} ${y}h${w - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}v${h - 2 * r}a${r} ${r} 0 0 1 ${-r} ${r}h${2 * r - w}a${r} ${r} 0 0 1 ${-r} ${-r}v${2 * r - h}a${r} ${r} 0 0 1 ${r} ${-r}z` : `M${x} ${y}h${w}v${h}h${-w}z`
 }
 /** A box-up on its wall, seen straight on. Drag it, its edges, or the openings in it. */
-export function BoxFront({ L, graph, it, on, pick }: { L: Level; graph: Graph; it: Item; on: string; pick: (id: string) => void }) {
+function BoxFront({ L, graph, it, on, pick }: { L: Level; graph: Graph; it: Item; on: string; pick: (id: string) => void }) {
   const { edit, begin } = useStore(), ref = useRef<SVGSVGElement>(null), grab = useRef<Grab | null>(null), [held, hold] = useState<[number, number] | null>(null)
   const on_ = wallOf(L, graph, it), run = on_?.run, len = run?.len ?? it.w, at = on_?.at ?? it.w / 2, x0 = at - it.w / 2, H = L.height, cuts = cutsOf(it)
   const view: [number, number] = held ?? (len <= 420 ? [0, len] : (() => { const w = Math.min(len, Math.max(320, it.w * 1.25)), a = clamp(at - w / 2, 0, len - w); return [a, a + w] })()), W = view[1] - view[0], u = Math.max(W, H * 1.1) / 260, top = H - it.elev - it.h
@@ -45,7 +46,7 @@ export function BoxFront({ L, graph, it, on, pick }: { L: Level; graph: Graph; i
   const shapes = useMemo(() => cells(it.w, it.h, cuts.map(c => ({ x0: c.x, x1: c.x + c.w, y0: c.y, y1: c.y + c.h }))), [it.w, it.h, it.cuts])
   return <svg ref={ref} className="front boxfront" style={{ aspectRatio: `${W} / ${H}` }} viewBox={`${view[0]} 0 ${W} ${H}`} role="group" aria-label={`Front of the box-up, ${metres(it.w)} wide and ${metres(it.h)} high`} onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
     <rect x={view[0]} y={0} width={W} height={H} fill="#e6e4df" />
-    {run?.holes.map((h, i) => <g key={i} className="hole"><rect x={h.x0} y={H - h.y1} width={h.x1 - h.x0} height={h.y1 - h.y0} />{h.kind === 'door' && <circle cx={h.x1 - 9} cy={H - 100} r={3} />}</g>)}
+    {run?.holes.map((h, i) => <HoleMark key={i} h={h} H={H} />)}
     <g className="bxbody" style={{ cursor: run ? 'move' : 'default' }} onPointerDown={start({ t: 'move' })}>{shapes.map((c, i) => <rect key={i} x={x0 + c.x0} y={Y(c.y1)} width={c.x1 - c.x0} height={c.y1 - c.y0} fill={body} />)}
       {it.front === 'doors' && panels(it).map((p, i) => <rect key={'p' + i} x={x0 + p.x0} y={Y(p.y1)} width={p.x1 - p.x0} height={p.y1 - p.y0} fill="none" style={{ stroke: '#0004', strokeWidth: u * .7 }} />)}</g>
     {bends(it).map((r, e) => r > 0 && shapes.filter(c => e ? c.x1 > it.w - .1 : c.x0 < .1).map((c, k) => Array.from({ length: 5 }, (_, n) => { const x = Math.min(r * (1 - Math.sqrt(n / 5)), c.x1 - c.x0); return <rect key={e + '-' + k + '-' + n} x={e ? x0 + it.w - x : x0} y={Y(c.y1)} width={x} height={c.y1 - c.y0} fill="#000" fillOpacity={.09} pointerEvents="none" /> })))}

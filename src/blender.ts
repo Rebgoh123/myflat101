@@ -3,9 +3,9 @@ import { assetUrl } from './files'
 import { ask } from './pieces'
 import type { Engine } from './engine'
 import { sceneFor, type Kept } from './scene'
+import { nap } from './help'
 export type Kind = 'photo' | '360' | 'cut' | 'tour'
 export type Told = { label: string; progress: number; left: number }
-const nap = (ms: number) => new Promise(r => setTimeout(r, ms))
 /** Has Blender, on this computer, take the picture. Gives back a JPEG, or nothing when stopped. */
 export async function studio(e: Engine, kind: Kind, o: { width: number; samples: number; day: number; lampsOn: boolean; mood?: string; plan?: { url: string; at: number[] }; /** Holds the packed home between pictures of the same tour. */ kept?: { now?: Kept } }, tell: (t: Told) => void, stop: () => boolean): Promise<Blob | undefined> {
   tell({ label: 'Packing up your room', progress: .01, left: 0 }); await nap(30)

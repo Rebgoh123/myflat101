@@ -2,6 +2,7 @@
 import * as THREE from 'three'
 import { cells, LOOK, type Part, type Run } from './faces'
 import { lookMat, plain } from './materials'
+import { shapeOf } from './shape'
 type Pro = { u: number; z: number; nx: number; nz: number }[]
 /** One vertical sheet whose front follows a profile. u and z in cm. */
 class Sheet {
@@ -16,7 +17,8 @@ class Sheet {
       if (q.u - p.u > .01) for (const [y, s] of [[lo, -1], [hi, 1]] as const) { const v = [[p.u, y, base], [q.u, y, base], [q.u, y, q.z], [p.u, y, p.z]]; if (s > 0) v.reverse(); this.quad(v, v.map(() => [0, s, 0]), v.map(w => [w[0] - U, y + w[2]])) } }
     const A = P[0], B = P[P.length - 1]; if (ends[0]) this.quad([[A.u, lo, base], [A.u, lo, A.z], [A.u, hi, A.z], [A.u, hi, base]], Array(4).fill([-1, 0, 0]), [[0, lo], [A.z, lo], [A.z, hi], [0, hi]]); if (ends[1]) this.quad([[B.u, lo, B.z], [B.u, lo, base], [B.u, hi, base], [B.u, hi, B.z]], Array(4).fill([1, 0, 0]), [[B.z, lo], [0, lo], [0, hi], [B.z, hi]])
   }
-  mesh(m: THREE.Material) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2)); g.setIndex(this.ix); const k = new THREE.Mesh(g, m); k.receiveShadow = true; k.userData.own = 1; return k }
+  add(o: Sheet) { const n = this.pos.length / 3; this.pos.push(...o.pos); this.nor.push(...o.nor); this.uv.push(...o.uv); this.ix.push(...o.ix.map(i => i + n)) }
+  mesh(m: THREE.Material) { const g = shapeOf(this.pos, this.uv, this.ix, this.nor); const k = new THREE.Mesh(g, m); k.receiveShadow = true; k.userData.own = 1; return k }
 }
 const flat = (a: number, b: number, z: number): Pro => [{ u: a, z, nx: 0, nz: 1 }, { u: b, z, nx: 0, nz: 1 }]
 /** Half-round ribs, 2.4 cm wide. */
@@ -30,12 +32,12 @@ export function clad(p: Part, run: Run, H: number, s0: number, s1: number, mid: 
   const z = look.shape === 'paint' || look.shape === 'paper' ? .25 : look.shape === 'mould' ? .4 : look.shape === 'boards' || look.shape === 'sheet' ? 1.4 : .6
   if (look.shape === 'flute') for (const c of C) { const P = ribs(c.a, c.b, X0); if (P.length > 1) S.strip(P, c.lo, c.hi, [edge(c.a), edge(c.b)]) }
   else if (look.shape === 'slat') {
-    const back = new Sheet(mid, X0); for (const c of C) { back.strip(flat(c.a, c.b, z), c.lo, c.hi, [edge(c.a), edge(c.b)]); for (let k = Math.floor((c.a - X0) / 4); X0 + k * 4 < c.b; k++) { const l = Math.max(c.a, X0 + k * 4 + .65), r = Math.min(c.b, X0 + k * 4 + 3.35); if (r - l > .5) { const S1 = new Sheet(mid, X0 + ((k * 37) % 23) * -9); S1.strip(flat(l, r, 1.9), c.lo, c.hi, [true, true], z); const n = S.pos.length / 3; S.pos.push(...S1.pos); S.nor.push(...S1.nor); S.uv.push(...S1.uv); S.ix.push(...S1.ix.map(i => i + n)) } } }
+    const back = new Sheet(mid, X0); for (const c of C) { back.strip(flat(c.a, c.b, z), c.lo, c.hi, [edge(c.a), edge(c.b)]); for (let k = Math.floor((c.a - X0) / 4); X0 + k * 4 < c.b; k++) { const l = Math.max(c.a, X0 + k * 4 + .65), r = Math.min(c.b, X0 + k * 4 + 3.35); if (r - l > .5) { const S1 = new Sheet(mid, X0 + ((k * 37) % 23) * -9); S1.strip(flat(l, r, 1.9), c.lo, c.hi, [true, true], z); S.add(S1) } } }
     out.push(back.mesh(plain('#1d1c1b', .95)))
   } else if (look.shape === 'boards') {
     // Tall boards with a fine shadow gap between them. The grain is moved along so no two boards match.
     const n = Math.max(1, Math.round((X1 - X0) / 60)), w = (X1 - X0) / n, back = new Sheet(mid, X0)
-    for (const c of C) { back.strip(flat(c.a, c.b, .5), c.lo, c.hi, [false, false]); for (let k = Math.floor((c.a - X0) / w); X0 + k * w < c.b - .01; k++) { const l = Math.max(c.a, X0 + k * w + (k ? .2 : 0)), r = Math.min(c.b, X0 + (k + 1) * w - (k < n - 1 ? .2 : 0)); if (r - l < .3) continue; const S1 = new Sheet(mid, X0 - k * 47); S1.strip(flat(l, r, z), c.lo, c.hi, [true, true]); const q = S.pos.length / 3; S.pos.push(...S1.pos); S.nor.push(...S1.nor); S.uv.push(...S1.uv); S.ix.push(...S1.ix.map(i => i + q)) } }
+    for (const c of C) { back.strip(flat(c.a, c.b, .5), c.lo, c.hi, [false, false]); for (let k = Math.floor((c.a - X0) / w); X0 + k * w < c.b - .01; k++) { const l = Math.max(c.a, X0 + k * w + (k ? .2 : 0)), r = Math.min(c.b, X0 + (k + 1) * w - (k < n - 1 ? .2 : 0)); if (r - l < .3) continue; const S1 = new Sheet(mid, X0 - k * 47); S1.strip(flat(l, r, z), c.lo, c.hi, [true, true]); S.add(S1) } }
     out.push(back.mesh(plain('#1d1c1b', .95)))
   } else for (const c of C) S.strip(flat(c.a, c.b, z), c.lo, c.hi, [edge(c.a), edge(c.b)])
   if (look.shape === 'mould') {

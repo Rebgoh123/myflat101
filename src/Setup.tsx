@@ -1,12 +1,11 @@
 // After an upload: one question at a time, from a drawing to a home that is ready to design.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import * as I from 'lucide-react'
-import { Crop, readPlan } from './App'
+import { PlanFile, readPlan } from './App'
 import { begun } from './flow'
 import { analyse, syncRooms, type Graph } from './model'
 import { call, guess, readNames, unnamed, useOf, USES } from './rooms'
 import { useStore } from './store'
-import { crop, loadPlan, whyNot, type Page } from './trace'
 import { split } from './walls'
 
 /** Goes to the question about rooms, with a guess already filled in. */
@@ -19,9 +18,8 @@ export function askRooms(graph: Graph): boolean {
 export const next = (graph: Graph) => { if (!graph.faces.some(f => f.room && unnamed(f.room)) || askRooms(graph)) begun() }
 
 function OtherPicture() {
-  const file = useRef<HTMLInputElement>(null), [cut, setCut] = useState<Page | null>(null), s = useStore.getState()
-  return <><button className="wide" onClick={() => file.current!.click()}><I.Upload size={17} />Upload a different picture</button><input ref={file} id="again-file" type="file" hidden accept=".pdf,image/*" onChange={async e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) try { setCut(await loadPlan(f)) } catch (e) { s.say(whyNot(f, e)) } }} />
-    {cut && <Crop {...cut} close={() => setCut(null)} done={async (r, src) => { const c = await crop(src, r); s.edit(l => { l.underlay = { src: c.src, x: 0, y: 0, w: 1200, h: (1200 * c.h) / c.w, opacity: .75, visible: true } }); s.set({ stage: 'reading', tool: 'select' }) }} />}</>
+  const file = useRef<HTMLInputElement>(null), s = useStore.getState()
+  return <><button className="wide" onClick={() => file.current!.click()}><I.Upload size={17} />Upload a different picture</button><PlanFile file={file} id="again-file" done={c => { s.edit(l => { l.underlay = { src: c.src, x: 0, y: 0, w: 1200, h: (1200 * c.h) / c.w, opacity: .75, visible: true } }); s.set({ stage: 'reading', tool: 'select' }) }} /></>
 }
 const Draw = () => <button className="wide" onClick={() => useStore.setState({ stage: null, tool: 'wall' })}><I.PencilRuler size={17} />Draw the walls myself</button>
 

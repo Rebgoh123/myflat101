@@ -1,6 +1,6 @@
 import { DEF } from './catalog'
 import { frontDoor, missingDoor } from './entrance'
-import { analyse, corners, dist, faceAt, inside, overlap, project, uid, type Face, type Item, type Level, type Pt, type Rect } from './model'
+import { along as at, analyse, asRect, bothSides, corners, dist, inside, overlap, placed, project, uid, type Face, type Item, type Level, type Pt, type Rect } from './model'
 import { CORNER, bath, bedroom, counter, halfIsland, kitchen, shoes, slideTo, walkIn, ways, type Kit, type Side } from './recipes'
 /** Rule-based furnishing: places pieces against walls, keeps doors and walkways clear, reports what could not fit. */
 /** The outline of a bedroom that has just joined the living room: the dining table goes there, so that it is not left empty. */
@@ -12,7 +12,6 @@ export function furnishRoom(level: Level, face: Face, kept: Item[] = [], /** An 
     const E = g.edges.filter(e => project(e.a, a, b).d < 3 && project(e.b, a, b).d < 3), ops = level.openings.filter(o => { const w = level.walls.find(w => w.id === o.wall)!; const p = at(w, o.at); return project(p, a, b).d < 3 })
     return { a, b, L, n, u, rot: (Math.round((Math.atan2(-n.x, n.y) * 180) / Math.PI) + 360) % 360, open: E.length > 0 && E.every(e => e.wall.open), T: Math.max(8, ...E.map(e => e.wall.t)), win: ops.some(o => o.kind === 'window'), door: ops.some(o => o.kind !== 'window') }
   })
-  function at(w: { a: Pt; b: Pt }, t: number) { const l = dist(w.a, w.b) || 1; return { x: w.a.x + ((w.b.x - w.a.x) * t) / l, y: w.a.y + ((w.b.y - w.a.y) * t) / l } }
   const doors: Rect[] = [], wins: Rect[] = [], views: Rect[] = [], arcs: { x: number; y: number; u: Pt; v: Pt; w: number }[] = []
   for (const o of level.openings) {
     const w = level.walls.find(w => w.id === o.wall); if (!w) continue
@@ -28,9 +27,9 @@ export function furnishRoom(level: Level, face: Face, kept: Item[] = [], /** An 
   const way = missingDoor(level, g); if (way) doors.push(way.r)
   // Every real wall, also the end of one that sticks out into the room and is no side of it.
   const X = poly.map(p => p.x), Y = poly.map(p => p.y), lo = { x: Math.min(...X), y: Math.min(...Y) }, hi = { x: Math.max(...X), y: Math.max(...Y) }, near = (w: { a: Pt; b: Pt; t: number }) => Math.max(w.a.x, w.b.x) + w.t > lo.x && Math.min(w.a.x, w.b.x) - w.t < hi.x && Math.max(w.a.y, w.b.y) + w.t > lo.y && Math.min(w.a.y, w.b.y) - w.t < hi.y
-  const real: Rect[] = level.walls.filter(w => !w.open && dist(w.a, w.b) > 1 && near(w) && !sides.some(s => project(w.a, s.a, s.b).d < 3 && project(w.b, s.a, s.b).d < 3 && s.T >= w.t)).map(w => ({ x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2, w: dist(w.a, w.b) + 1, d: w.t, rot: (Math.atan2(w.b.y - w.a.y, w.b.x - w.a.x) * 180) / Math.PI })), hits = (r: Rect) => real.some(w => overlap(r, w, -.5))
+  const real: Rect[] = level.walls.filter(w => !w.open && dist(w.a, w.b) > 1 && near(w) && !sides.some(s => project(w.a, s.a, s.b).d < 3 && project(w.b, s.a, s.b).d < 3 && s.T >= w.t)).map(w => ({ ...asRect(w, w.t), w: dist(w.a, w.b) + 1 })), hits = (r: Rect) => real.some(w => overlap(r, w, -.5))
   const old = (r: string) => not?.find(i => i.kind.startsWith(r))?.rot, oldBed = old('bed'), oldTv = old('tvunit')
-  const has = (k: string) => kept.find(i => i.kind === k), solids = () => [...kept, ...out].filter(i => !DEF[i.kind].flat && i.elev < 60)
+  const solids = () => [...kept, ...out].filter(i => !DEF[i.kind].flat && i.elev < 60)
   // Test corners and mid-sides, and the walls themselves, so nothing pokes through an inner corner.
   const inRoom = (r: Rect) => { const c = corners(r, -1); return c.every((p, i) => { const q = c[(i + 1) % 4]; return inside(p, poly) && inside({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, poly) }) && sides.every(s => !overlap(r, { x: (s.a.x + s.b.x) / 2, y: (s.a.y + s.b.y) / 2, w: s.L, d: s.T, rot: s.rot })) && !hits(r) }
   const swept = (r: Rect) => arcs.some(q => { if (dist(r, q) > q.w + Math.hypot(r.w, r.d) / 2) return false; const a = r.rot * Math.PI / 180, c = Math.cos(a), s = Math.sin(a); for (let i = 0; i <= 12; i++) for (let j = 0; j <= 12; j++) { const X = (i / 12 - .5) * r.w, Y = (j / 12 - .5) * r.d, x = r.x + X * c - Y * s - q.x, y = r.y + X * s + Y * c - q.y; if (x * q.u.x + y * q.u.y > 0 && x * q.v.x + y * q.v.y > 1 && Math.hypot(x, y) < q.w - 4) return true } return false })
@@ -46,7 +45,7 @@ export function furnishRoom(level: Level, face: Face, kept: Item[] = [], /** An 
   const front = (r: Rect, d: number) => { const a = (r.rot * Math.PI) / 180; return { ...r, x: r.x - Math.sin(a) * (r.d / 2 + d / 2), y: r.y + Math.cos(a) * (r.d / 2 + d / 2), d } }
   const along = (s: Side, t: number, w: number, d: number): Rect => ({ x: s.a.x + s.u.x * t + s.n.x * (s.T / 2 + d / 2 + 1), y: s.a.y + s.u.y * t + s.n.y * (s.T / 2 + d / 2 + 1), w, d, rot: s.rot })
   // Where one area runs into the next there is nothing to stand against, even if real wall carries on beside it.
-  const lines = g.edges.filter(e => e.wall.open).map(e => ({ x: (e.a.x + e.b.x) / 2, y: (e.a.y + e.b.y) / 2, w: dist(e.a, e.b), d: 4, rot: (Math.atan2(e.b.y - e.a.y, e.b.x - e.a.x) * 180) / Math.PI })), bare = (r: Rect) => lines.some(l => overlap({ ...r, w: r.w - 6, d: r.d + 24 }, l))
+  const lines = g.edges.filter(e => e.wall.open).map(e => asRect(e, 4)), bare = (r: Rect) => lines.some(l => overlap({ ...r, w: r.w - 6, d: r.d + 24 }, l))
   function wall(kind: string, o: { w?: number; clear?: number; score?: (s: Side, t: number, r: Rect) => number; extra?: Partial<Item>; test?: (r: Rect, s: Side) => boolean; quiet?: boolean } = {}): Item | null {
     const d = DEF[kind], w = o.w ?? d.w; let best: Rect | null = null, bs = -1e9
     for (const s of sides) if (!s.open) for (let t = w / 2 + 4; t <= s.L - w / 2 - 4 + .01; t += Math.max(4, Math.min(10, (s.L - w - 8) / 2 || 10))) {
@@ -72,9 +71,9 @@ export function furnishRoom(level: Level, face: Face, kept: Item[] = [], /** An 
   const width = (p: Pt) => { const go = (k: 'x' | 'y', o: 'x' | 'y') => { let lo = -1e4, hi = 1e4; poly.forEach((a, i) => { const b = poly[(i + 1) % poly.length]; if ((a[o] > p[o]) === (b[o] > p[o])) return; const d = a[k] + ((b[k] - a[k]) * (p[o] - a[o])) / (b[o] - a[o]) - p[k]; if (d < 0) lo = Math.max(lo, d); else hi = Math.min(hi, d) }); return hi - lo }; return Math.min(go('x', 'y'), go('y', 'x')) }
   const bright = (p: Pt) => Math.min(toKitchen(p), 300) * .15 - Math.min(toLight(p), 500) * .12, homely = (p: Pt) => Math.min(width(p), 480) * .6 + bright(p)
   /** Curtains belong on glass to the outside, not on a door to the kitchen. */
-  const outside = (o: Level['openings'][number]) => { const w = level.walls.find(w => w.id === o.wall); if (!w) return false; const p = at(w, o.at), l = dist(w.a, w.b) || 1, k = w.t / 2 + 14; return ![1, -1].some(s => { const f = faceAt(g, { x: p.x - (w.b.y - w.a.y) / l * k * s, y: p.y + (w.b.x - w.a.x) / l * k * s }); return !!f?.room && f.room.id !== face.room?.id && f.room.type !== 'balcony' }) }
-  const curtains = () => { for (const o of level.openings) if ((o.kind === 'window' && o.w >= 100 || o.kind === 'sliding') && outside(o)) { const w = level.walls.find(w => w.id === o.wall)!, p = at(w, o.at), s = sides.find(s => project(p, s.a, s.b).d < 3); if (s) { const t = (p.x - s.a.x) * s.u.x + (p.y - s.a.y) * s.u.y, W = Math.min(o.w + 36, s.L - s.T - 4); const c = Math.min(Math.max(t, W / 2 + s.T / 2 + 2), s.L - W / 2 - s.T / 2 - 2); put('curtain', along(s, c, W, 12), { h: Math.min(250, H - 6) }) } } }
-  const blinds = () => { for (const o of level.openings) if (o.kind === 'window' && o.w >= 50) { const w = level.walls.find(w => w.id === o.wall)!, p = at(w, o.at), s = sides.find(s => project(p, s.a, s.b).d < 3); if (s) { const t = (p.x - s.a.x) * s.u.x + (p.y - s.a.y) * s.u.y, W = Math.min(o.w + 14, s.L - s.T), c = Math.min(Math.max(t, W / 2 + s.T / 2), s.L - W / 2 - s.T / 2), lo = Math.max(2, o.sill - 7); put('blind', along(s, c, W, 7), { elev: lo, h: Math.min(H - 4, o.sill + o.h + 10) - lo }) } } }
+  const outside = (o: Level['openings'][number]) => { const p = placed(level, o); return !!p && !bothSides(g, p.c, p.u, p.w.t / 2 + 14).some(f => !!f?.room && f.room.id !== face.room?.id && f.room.type !== 'balcony') }
+  const curtains = () => { for (const o of level.openings) if ((o.kind === 'window' && o.w >= 100 || o.kind === 'sliding') && outside(o)) { const p = placed(level, o)!.c, s = sides.find(s => project(p, s.a, s.b).d < 3); if (s) { const t = (p.x - s.a.x) * s.u.x + (p.y - s.a.y) * s.u.y, W = Math.min(o.w + 36, s.L - s.T - 4); const c = Math.min(Math.max(t, W / 2 + s.T / 2 + 2), s.L - W / 2 - s.T / 2 - 2); put('curtain', along(s, c, W, 12), { h: Math.min(250, H - 6) }) } } }
+  const blinds = () => { for (const o of level.openings) if (o.kind === 'window' && o.w >= 50) { const p = placed(level, o)!.c, s = sides.find(s => project(p, s.a, s.b).d < 3); if (s) { const t = (p.x - s.a.x) * s.u.x + (p.y - s.a.y) * s.u.y, W = Math.min(o.w + 14, s.L - s.T), c = Math.min(Math.max(t, W / 2 + s.T / 2), s.L - W / 2 - s.T / 2), lo = Math.max(2, o.sill - 7); put('blind', along(s, c, W, 7), { elev: lo, h: Math.min(H - 4, o.sill + o.h + 10) - lo }) } } }
   const over = (it: Rect, kind: string, x = 0, extra: Partial<Item> = {}) => { const d = DEF[kind], p = local(it, x, -it.d / 2 + d.d / 2); if (!wins.some(w => overlap({ ...p, w: d.w, d: d.d + 20, rot: it.rot }, w))) put(kind, { ...p, rot: it.rot }, extra) }
 
   const K: Kit = { level, g, face, sides, doors, swept, wins, views, real, out, missed, H, area, solids, inRoom, ok, bare, along, local, put, wall }; let cost = 0
@@ -167,7 +166,7 @@ export function furnishRoom(level: Level, face: Face, kept: Item[] = [], /** An 
 /** A clear place for one new piece: back to a wall if it belongs there, away from doors and other furniture. */
 export function clearSpot(L: Level, f: Face, it: Rect & { kind: string; h: number; elev: number }, /** What a place by a wall costs; Infinity rules it out. */ want?: (r: Rect) => number): Rect | null {
   const d = DEF[it.kind], poly = f.poly, g = analyse(L), solid = L.items.filter(i => !DEF[i.kind].flat && DEF[i.kind].lamp !== 1 && i.elev < it.elev + it.h && i.elev + i.h > it.elev), real = g.edges.filter(e => !e.wall.open), box = (e: { a: Pt; b: Pt }, t: number): Rect => ({ x: (e.a.x + e.b.x) / 2, y: (e.a.y + e.b.y) / 2, w: dist(e.a, e.b), d: t, rot: (Math.atan2(e.b.y - e.a.y, e.b.x - e.a.x) * 180) / Math.PI })
-  const ops = L.openings.flatMap(o => { const w = L.walls.find(w => w.id === o.wall); if (!w || o.kind === 'half') return []; const l = dist(w.a, w.b) || 1, r = { x: w.a.x + ((w.b.x - w.a.x) * o.at) / l, y: w.a.y + ((w.b.y - w.a.y) * o.at) / l, w: o.w, rot: (Math.atan2(w.b.y - w.a.y, w.b.x - w.a.x) * 180) / Math.PI }; return o.kind === 'window' ? it.elev + it.h > 100 ? [{ ...r, d: w.t + 30 }] : [] : [{ ...r, w: o.w + 8, d: o.kind === 'door' ? o.w * 1.9 : 120 }] })
+  const ops = L.openings.flatMap(o => { const P = placed(L, o); if (!P || o.kind === 'half') return []; const { w } = P, r = { ...asRect(w, 0), ...P.c, w: o.w }; return o.kind === 'window' ? it.elev + it.h > 100 ? [{ ...r, d: w.t + 30 }] : [] : [{ ...r, w: o.w + 8, d: o.kind === 'door' ? o.w * 1.9 : 120 }] })
   const way = missingDoor(L, g); if (way) ops.push(way.r)
   const ok = (r: Rect) => { const c = corners(r, -1); return c.every(p => inside(p, poly)) && !real.some(e => overlap(r, box(e, e.wall.t))) && !ops.some(o => overlap(r, o)) && !solid.some(i => overlap(r, i)) }
   let best: Rect | null = null, cost = Infinity; const take = (r: Rect, c: number) => { if (want) c = want(r); if (c < cost && ok(r)) { best = r; cost = c } }

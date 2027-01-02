@@ -5,12 +5,13 @@ import * as I from 'lucide-react'
 import { album, engineRef } from './App'
 import { DEF, nameOf } from './catalog'
 import { faceOf, lookName, partArea, runs, type Run } from './faces'
-import { analyse, dist, faceAt, inside, lowered, OPENING, roomFloor, signedArea, type Face, type Graph, type Item, type Level } from './model'
+import { bothSides, placed, analyse, faceAt, inside, lowered, OPENING, roomFloor, signedArea, type Face, type Graph, type Item, type Level } from './model'
 import { paintOf } from './paints'
 import { useStore } from './store'
 import { WallFront } from './WallDesign'
 import { plan, sane } from './make'
 import { Fronts } from './Doors'
+import { nap } from './help'
 
 const FLOOR: Record<string, string> = { wood: 'Timber', herringbone: 'Herringbone timber', tile: 'Tiles, 60 × 60 cm', marble: 'Stone tile', terrazzo: 'Terrazzo, 20 × 20 cm', concrete: 'Cement', slab: 'Concrete-look tiles, 60 × 120 cm', vinyl: 'Vinyl planks, 18 × 122 cm', polished: 'Marble, 60 × 120 cm' }
 const mm = (cm: number) => String(Math.round(cm * 10))
@@ -27,7 +28,7 @@ function against(L: Level, f: Face, r: Run) {
 /** One dimension chain in millimetres, drawn in centimetre space. */
 const Chain = ({ at, y, v }: { at: number[]; y: number; v?: boolean }) => <g className="chain">{at.slice(0, -1).map((a, i) => { const b = at[i + 1], l = b - a; if (l < 1) return null; const T = (p: number, q: number) => v ? { x: q, y: p } : { x: p, y: q }, p = T(a, y), q = T(b, y), m = T((a + b) / 2, y - 5); return <g key={i}><line x1={p.x} y1={p.y} x2={q.x} y2={q.y} />{[p, q].map((e, j) => <path key={j} d={`M${e.x - 3} ${e.y + 3}L${e.x + 3} ${e.y - 3}`} />)}{l >= 16 && <text x={m.x} y={m.y} transform={v ? `rotate(-90 ${m.x} ${m.y})` : undefined}>{mm(l)}</text>}</g> })}</g>
 const near = (V: number[]) => V.sort((a, b) => a - b).reduce<number[]>((o, v) => o.length && v - o[o.length - 1] < 1 ? o : [...o, v], [])
-export function Elevation({ L, g, f, r, base, scale }: { L: Level; g: Graph; f: Face; r: Run; base: string; scale: number }) {
+function Elevation({ L, g, f, r, base, scale }: { L: Level; g: Graph; f: Face; r: Run; base: string; scale: number }) {
   const H = L.height, W = r.len, w = faceOf(L, g, r), parts = w?.parts ?? [{ id: 'x', x0: 0, x1: 1, y0: 0, y1: 1 }], I0 = against(L, f, r), holes = r.holes.filter(h => h.kind !== 'open'), l = 34, t = 22, b = 52
   const xs = near([0, W, ...holes.flatMap(h => [h.x0, h.x1]), ...parts.filter(p => p.look).flatMap(p => [p.x0 * W, p.x1 * W])]), ys = near([0, H, ...parts.flatMap(p => [p.y0 * H, p.y1 * H]), ...holes.flatMap(h => [h.y0, Math.min(H, h.y1)])])
   return <svg className="elev" viewBox={`${-l} ${-t} ${W + l + 8} ${H + t + b}`} style={{ width: (W + l + 8) * 10 / scale + 'mm', height: (H + t + b) * 10 / scale + 'mm' }}>
@@ -41,9 +42,9 @@ type Page = { name: string; note?: string; body: ReactNode; full?: boolean }
 export function Papers({ close }: { close: () => void }) {
   useEffect(() => { const f = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close() } }; window.addEventListener('keydown', f, true); return () => window.removeEventListener('keydown', f, true) }, [close])
   const doc = useStore(s => s.doc)!, level = useStore(s => s.level), set = useStore.getState().set, L = doc.levels[level], g = useMemo(() => analyse(L), [L]), [plan, setPlan] = useState(''), [shot, setShot] = useState(''), [ready, setReady] = useState(false), [want, setWant] = useState({ walls: true, lists: true, pics: true })
-  useEffect(() => { const was = useStore.getState(), wait = (n: number) => new Promise(r => setTimeout(r, n)); let off = false; (async () => {
-    set({ view: 'plan', sel: null, focus: null }); for (let i = 0; i < 30 && !document.querySelector('.plan:not(.mini) svg[data-tool]'); i++) await wait(60); await wait(200); const svg = document.querySelector<SVGSVGElement>('.plan:not(.mini) svg[data-tool]'); if (svg) { const p = await (await import('./scene')).planPicture(svg, 4, L, true); if (!off) setPlan(p.url) }
-    if (off) return; set({ view: '3d' }); for (let i = 0; i < 60 && !engineRef.current; i++) await wait(100); await wait(500); const e = engineRef.current; if (e && !off) { e.frame(); await wait(300); setShot(e.snapshot()) } if (!off) setReady(true) })().catch(console.error)
+  useEffect(() => { const was = useStore.getState(); let off = false; (async () => {
+    set({ view: 'plan', sel: null, focus: null }); for (let i = 0; i < 30 && !document.querySelector('.plan:not(.mini) svg[data-tool]'); i++) await nap(60); await nap(200); const svg = document.querySelector<SVGSVGElement>('.plan:not(.mini) svg[data-tool]'); if (svg) { const p = await (await import('./scene')).planPicture(svg, 4, L, true); if (!off) setPlan(p.url) }
+    if (off) return; set({ view: '3d' }); for (let i = 0; i < 60 && !engineRef.current; i++) await nap(100); await nap(500); const e = engineRef.current; if (e && !off) { e.frame(); await nap(300); setShot(e.snapshot()) } if (!off) setReady(true) })().catch(console.error)
     return () => { off = true; set({ view: was.view, focus: was.focus, sel: was.sel }) } }, [])
   const rooms = g.faces.filter(f => f.room).sort((a, b) => b.area - a.area), date = new Date().toLocaleDateString('en-SG', { day: 'numeric', month: 'long', year: 'numeric' }), pages: Page[] = []
   const pics = album.filter(s => s.kind !== '360' && s.doc === doc.id)
@@ -64,7 +65,7 @@ export function Papers({ close }: { close: () => void }) {
     table('Finishes', ['Room', 'Where', 'Finish', 'Area, m²'], fin, 'Areas leave out doors and windows. Allow extra for cutting and waste.')
     const M = new Map<string, [string, string, string, number]>(); for (const i of L.items) { if (i.kind === 'patch') continue; const v: [string, string, string] = [faceAt(g, i)?.room?.name ?? 'Unplaced', nameOf(i) + (topName(i) ? `, ${topName(i).toLowerCase()}` : ''), [i.w, i.d, i.h].map(q => Math.round(q)).join(' × ')], k = v.join('|'), o = M.get(k); o ? o[3]++ : M.set(k, [...v, 1]) }
     table('Furniture and fittings', ['Room', 'Item', 'Width × depth × height, cm', 'Number'], [...M.values()].sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1])).map(v => v.map(String)))
-    table('Doors and windows', ['Type', 'Between', 'Width × height, mm', 'Height from floor, mm'], L.openings.map(o => { const w = L.walls.find(w => w.id === o.wall); if (!w) return null; const l = dist(w.a, w.b) || 1, u = { x: (w.b.x - w.a.x) / l, y: (w.b.y - w.a.y) / l }, p = { x: w.a.x + u.x * o.at, y: w.a.y + u.y * o.at }, side = (s: number) => faceAt(g, { x: p.x - u.y * s * (w.t / 2 + 5), y: p.y + u.x * s * (w.t / 2 + 5) })?.room?.name; return [OPENING[o.kind].name, [side(1), side(-1)].map(n => n ?? 'Outside').join(' and '), o.kind === 'half' ? `${mm(o.w)} × ${mm(o.sill)}` : `${mm(o.w)} × ${mm(o.h)}`, o.kind === 'half' ? '0' : mm(o.sill)] }).filter(r => !!r))
+    table('Doors and windows', ['Type', 'Between', 'Width × height, mm', 'Height from floor, mm'], L.openings.map(o => { const p = placed(L, o); return p && [OPENING[o.kind].name, bothSides(g, p.c, p.u, p.w.t / 2 + 5).map(f => f?.room?.name ?? 'Outside').join(' and '), o.kind === 'half' ? `${mm(o.w)} × ${mm(o.sill)}` : `${mm(o.w)} × ${mm(o.h)}`, o.kind === 'half' ? '0' : mm(o.sill)] }).filter(r => !!r))
   }
   if (want.pics) for (const s of pics) pages.push({ name: s.name, body: <img className="picimg" src={s.url} alt={s.name} /> })
   const tick = (k: keyof typeof want, n: string) => <label className="check"><input type="checkbox" checked={want[k]} onChange={e => setWant({ ...want, [k]: e.target.checked })} />{n}</label>

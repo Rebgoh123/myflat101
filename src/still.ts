@@ -5,8 +5,9 @@ import { glow, slats } from './materials'
 import { clamp } from './model'
 import { quickShade } from './shade'
 import { PHONE, SMALL } from './tap'
+import { nap } from './help'
 
-const lerp = THREE.MathUtils.lerp, nap = (ms: number) => new Promise<void>(q => setTimeout(q, ms)), clones = new Map<THREE.Material, THREE.MeshStandardMaterial>()
+const lerp = THREE.MathUtils.lerp, clones = new Map<THREE.Material, THREE.MeshStandardMaterial>()
 let touched = -1e4; /** How long ago somebody last clicked, typed or moved the view. */ export const idle = () => performance.now() - touched
  for (const n of ['pointerdown', 'pointermove', 'click', 'wheel', 'keydown', 'touchmove']) addEventListener(n, () => { touched = performance.now() }, { passive: true, capture: true })
 /** Nobody is looking at the room: the tab is hidden or a window such as Take a photo is open over it. */

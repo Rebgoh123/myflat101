@@ -1,17 +1,17 @@
 import type { Doc, Item } from './model'
+import { tidy } from './help'
 /** A piece the person is thinking of buying: its real size, before or after it is tried in the home. Kept with the home. */
 export type Want = { id: string; name: string; kind: string; w: number; d: number; h: number; /** A corner sofa's long seat, as you face it. */ side?: 'left' | 'right'; price?: string; link?: string }
 export const MOST = 1000, LEAST = 3
 /** The piece being dragged from the list. Browsers do not tell the plan what is over it until it is dropped. */
 export const held: { id: string } = { id: '' }
 
-const text = (v: unknown, n: number) => typeof v === 'string' || typeof v === 'number' ? String(v).replace(/[\u0000-\u001f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').trim().slice(0, n) : ''
-const web = (v: unknown) => { const s = text(v, 500); return /^https?:\/\/[^\s"<>]+$/i.test(s) ? s : undefined }
-const size = (v: unknown) => { const n = typeof v === 'number' ? v : parseFloat(text(v, 20).replace(/,(?=\d{3})/g, '').replace(',', '.')); return n >= LEAST && n <= MOST ? Math.round(n * 10) / 10 : 0 }
+const web = (v: unknown) => { const s = tidy(v, 500); return /^https?:\/\/[^\s"<>]+$/i.test(s) ? s : undefined }
+const size = (v: unknown) => { const n = typeof v === 'number' ? v : parseFloat(tidy(v, 20).replace(/,(?=\d{3})/g, '').replace(',', '.')); return n >= LEAST && n <= MOST ? Math.round(n * 10) / 10 : 0 }
 /** Only what a list may hold, whatever a file says. */
 export const cleanWants = (v: unknown): Want[] | undefined => {
   if (!Array.isArray(v)) return; const seen = new Set<string>(), out: Want[] = []
-  for (const o of v.slice(0, 300)) { const w = size(o?.w), d = size(o?.d), h = size(o?.h), id = text(o?.id, 40), kind = text(o?.kind, 48); if (!w || !d || !h || !id || !kind || seen.has(id)) continue; seen.add(id); const price = text(o.price, 30), link = web(o.link); out.push({ id, kind, name: text(o.name, 60) || 'Piece', w, d, h, ...(o.side === 'left' || o.side === 'right' ? { side: o.side } : {}), ...(price ? { price } : {}), ...(link ? { link } : {}) }) }
+  for (const o of v.slice(0, 300)) { const w = size(o?.w), d = size(o?.d), h = size(o?.h), id = tidy(o?.id, 40), kind = tidy(o?.kind, 48); if (!w || !d || !h || !id || !kind || seen.has(id)) continue; seen.add(id); const price = tidy(o.price, 30), link = web(o.link); out.push({ id, kind, name: tidy(o.name, 60) || 'Piece', w, d, h, ...(o.side === 'left' || o.side === 'right' ? { side: o.side } : {}), ...(price ? { price } : {}), ...(link ? { link } : {}) }) }
   return out.length ? out : undefined
 }
 /** Reads a size the way shops write it: "234 x 99 x 87 cm", "L76 x D87 x H100", "2340 x 990 mm", "W 80" D 35"". Everything comes back in cm. */
@@ -48,9 +48,9 @@ export function fromSheet(t: string): { rows: (Omit<Want, 'id' | 'kind'> & { typ
   if (named) top.forEach((c, i) => { const k = KEYS.find(([k, r]) => at[k] === undefined && r.test(c)); if (k) at[k[0]] = i }); else HEAD.slice(0, 7).forEach((_, i) => { at[['name', 'type', 'w', 'd', 'h', 'price', 'link'][i]] = i })
   const rows: (Omit<Want, 'id' | 'kind'> & { type: string })[] = [], bad: string[] = []
   for (const r of named ? all.slice(1) : all) {
-    const g = (k: string) => at[k] === undefined ? '' : r[at[k]] ?? '', one = readSize(g('size') || (size(g('w')) && size(g('d')) ? '' : r.join(' '))), w = size(g('w')) || one?.w || 0, d = size(g('d')) || one?.d || 0, h = size(g('h')) || one?.h || 0, name = text(one && !named ? readSize(r[0])?.rest || r[0] : g('name'), 60)
+    const g = (k: string) => at[k] === undefined ? '' : r[at[k]] ?? '', one = readSize(g('size') || (size(g('w')) && size(g('d')) ? '' : r.join(' '))), w = size(g('w')) || one?.w || 0, d = size(g('d')) || one?.d || 0, h = size(g('h')) || one?.h || 0, name = tidy(one && !named ? readSize(r[0])?.rest || r[0] : g('name'), 60)
     if (!w || !d) { bad.push(name || r.join(' ').slice(0, 40)); continue }
-    const price = text(named || !one ? g('price') : '', 30), link = web(named || !one ? g('link') : ''); rows.push({ name: name || 'Piece', type: named || !one ? text(g('type'), 40) : '', w, d, h, ...(price ? { price } : {}), ...(link ? { link } : {}) })
+    const price = tidy(named || !one ? g('price') : '', 30), link = web(named || !one ? g('link') : ''); rows.push({ name: name || 'Piece', type: named || !one ? tidy(g('type'), 40) : '', w, d, h, ...(price ? { price } : {}), ...(link ? { link } : {}) })
   }
   return { rows, bad }
 }

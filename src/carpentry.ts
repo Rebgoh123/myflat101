@@ -1,4 +1,4 @@
-import { clamp, corners, dist, faceAt, overlap, uid, type Cut, type Graph, type Item, type Leaf, type Level, type Pt } from './model'
+import { clamp, corners, dist, faceAt, overlap, uid, unit, type Cut, type Graph, type Item, type Leaf, type Level, type Pt } from './model'
 import { runs, type Run } from './faces'
 import { DEF } from './catalog'
 
@@ -63,12 +63,15 @@ const spot = (it: Front, x0: number, x1: number) => { const [l, r] = bends(it), 
 const keep = (it: Item, of: (p: Panel, i: number) => Look) => { it.leaves = []; it.leaves = panels(it).flatMap((p, i) => { if (p.tiny) return []; const q = of(p, i); return [{ x: spot(it, p.x0, p.x1), y: (p.y0 + p.y1) / 2 / it.h, is: q.is, hinge: q.hinge, n: q.n, ...(q.rail ? { rail: true } : {}), ...(q.racks === undefined ? {} : { racks: q.racks }), ...(q.bare ? { bare: true } : {}) }] }) }
 const under = (P: Panel[], p: Panel) => { const x = (p.x0 + p.x1) / 2, y = (p.y0 + p.y1) / 2; return P.find(q => holds(q, x, y)) ?? p }
 const seam = (it: Item, X: number[]) => { X = X.sort((a, b) => a - b); if (X.length) { it.seams = X; it.span = it.w } else { delete it.seams; delete it.span; it.doors = 1 } }
+/** Which two upright lines each level line sits between. */
+const between = (it: Item, E: number[]) => (it.rows ?? []).map(r => E.findIndex((q, i) => r.x * it.w > q && r.x * it.w < E[i + 1]))
+/** After upright lines moved: level lines stay between the same two (`Z` is where those are now), and every door stays what it was. */
+const follow = (it: Item, P: Panel[], at: number[], Z: number[] | null) => { if (it.rows && Z) it.rows = it.rows.map((r, i) => at[i] < 0 ? r : { ...r, x: spot(it, Z[at[i]], Z[at[i] + 1]) }); it.leaves = []; const same = panels(it).length === P.length; keep(it, (p, i) => same ? P[i] : under(P, p)) }
 /** Moves the upright line at `from` to `to`: one door gets bigger and its neighbour smaller. */
 export function moveLine(it: Item, from: number, to: number) {
   const P = panels(it), X = lines(it), E = edges(it), k = X.findIndex(x => near(x, from)), e = E.findIndex(x => near(x, from)); if (k < 0 || e < 1) return
-  const lo = E[e - 1] + LEAST, hi = E[e + 1] - LEAST; if (hi < lo) return; const x = clamp(to, lo, hi), at = (it.rows ?? []).map(r => E.findIndex((q, i) => r.x * it.w > q && r.x * it.w < E[i + 1]))
-  seam(it, X.map((q, i) => i === k ? x : q)); const Z = E.map((q, i) => i === e ? x : q); if (it.rows) it.rows = it.rows.map((r, i) => at[i] < 0 ? r : { ...r, x: spot(it, Z[at[i]], Z[at[i] + 1]) })
-  it.leaves = []; const same = panels(it).length === P.length; keep(it, (p, i) => same ? P[i] : under(P, p))
+  const lo = E[e - 1] + LEAST, hi = E[e + 1] - LEAST; if (hi < lo) return; const x = clamp(to, lo, hi), at = between(it, E)
+  seam(it, X.map((q, i) => i === k ? x : q)); follow(it, P, at, E.map((q, i) => i === e ? x : q))
 }
 /** How wide a part can be, and the line that moves to make it so. */
 export function widths(it: Front, p: Panel) { const X = lines(it), E = edges(it), r = X.find(x => near(x, p.x1)), l = X.find(x => near(x, p.x0)), line = r ?? l; if (line === undefined || p.curve) return null; const e = E.findIndex(x => near(x, line)), max = r !== undefined ? E[e + 1] - LEAST - p.x0 : p.x1 - E[e - 1] - LEAST; return { line, right: r !== undefined, max } }
@@ -112,10 +115,9 @@ export const resize = (to: Item, from: Pick<Item, typeof SIZES[number]>) => { fo
 export function curveMax(it: Front) { const [l, r] = bends(it), now = Math.max(l, r), N = panels(it).filter(p => !p.curve && (l && near(p.x0, l) || r && near(p.x1, it.w - r))), room = N.map(p => (p.x1 - p.x0 - LEAST) / (l && r && near(p.x0, l) && near(p.x1, it.w - r) ? 2 : 1)); return Math.max(now, now + (room.length ? Math.min(...room) : 0)) }
 /** Makes the curved end wider or narrower. Only the door beside it changes with it. */
 export function moveCurve(it: Item, to: number) {
-  const P = panels(it), X = lines(it), E = edges(it), w = clamp(to, 2, curveMax(it)), at = (it.rows ?? []).map(r => E.findIndex((q, i) => r.x * it.w > q && r.x * it.w < E[i + 1]))
+  const P = panels(it), X = lines(it), E = edges(it), w = clamp(to, 2, curveMax(it)), at = between(it, E)
   seam(it, X); it.bend = w; if (w > Math.min(it.d, it.w / 2)) it.oval = true; else delete it.oval
-  const Z = edges(it); if (it.rows && Z.length === E.length) it.rows = it.rows.map((r, i) => at[i] < 0 ? r : { ...r, x: spot(it, Z[at[i]], Z[at[i] + 1]) })
-  it.leaves = []; const same = panels(it).length === P.length; keep(it, (p, i) => same ? P[i] : under(P, p))
+  const Z = edges(it); follow(it, P, at, Z.length === E.length ? Z : null)
 }
 /** Turns a curved end into an ordinary straight part with a door. */
 export function squareEnd(it: Item, side: -1 | 1) {
@@ -177,7 +179,7 @@ const wide = new WeakMap<Run, Wide>()
 /** A wall face to where the wall itself really stops. A line that only divides a room into areas does not shorten it. */
 export function reach(L: Level, g: Graph, r: Run): Wide {
   const had = wide.get(r); if (had) return had
-  const W = L.walls.filter(w => !w.open).map(w => { const l = dist(w.a, w.b) || 1, u = { x: (w.b.x - w.a.x) / l, y: (w.b.y - w.a.y) / l }, end = (p: Pt) => Math.max(0, ...L.walls.filter(k => k !== w && !k.open && (dist(k.a, p) < 3 || dist(k.b, p) < 3) && Math.abs(((k.b.x - k.a.x) * u.x + (k.b.y - k.a.y) * u.y) / (dist(k.a, k.b) || 1)) < .3).map(k => k.t / 2)); return { w, l, u, a: end(w.a), b: end(w.b) } })
+  const W = L.walls.filter(w => !w.open).map(w => { const l = dist(w.a, w.b) || 1, u = unit(w), end = (p: Pt) => Math.max(0, ...L.walls.filter(k => k !== w && !k.open && (dist(k.a, p) < 3 || dist(k.b, p) < 3) && Math.abs(((k.b.x - k.a.x) * u.x + (k.b.y - k.a.y) * u.y) / (dist(k.a, k.b) || 1)) < .3).map(k => k.t / 2)); return { w, l, u, a: end(w.a), b: end(w.b) } })
   const solid = (p: Pt) => W.some(({ w, l, u, a, b }) => { const x = p.x - w.a.x, y = p.y - w.a.y, s = x * u.x + y * u.y; return s > -a - .01 && s < l + b + .01 && Math.abs(-x * u.y + y * u.x) < w.t / 2 })
   const at = (o: Pt, s: number, k: number, n: number) => ({ x: o.x + r.r.x * s * k + r.n.x * n, y: o.y + r.r.y * s * k + r.n.y * n }), go = (o: Pt, s: number) => { let k = 0; while (k < 1500 && solid(at(o, s, k + .5, -1)) && !solid(at(o, s, k + .5, 2))) k += .5; return k }
   const p = go(r.a, -1), q = go(r.b, 1), a = at(r.a, -1, p, 0), b = at(r.b, 1, q, 0)
@@ -229,7 +231,7 @@ export const passes = (it: Item, x0: number, x1: number) => it.front === 'doors'
 /** The real doors in the wall behind a box-up, in cm from its left. */
 export function doorsBehind(L: Level, g: Graph, it: Item): [number, number][] { const w = wallOf(L, g, it); return w ? w.run.holes.filter(h => h.kind !== 'window' && h.kind !== 'half' && h.kind !== 'open').map(h => [h.x0 - w.at + it.w / 2, h.x1 - w.at + it.w / 2] as [number, number]).filter(([a, b]) => b > 5 && a < it.w - 5) : [] }
 /** Makes a part wide enough, and in the right place, for the door behind it. */
-export function lineUpDoor(it: Item, p: Panel, [a, b]: [number, number]) {
+export function lineUpDoor(it: Item, [a, b]: [number, number]) {
   const at = () => panels(it).find(q => q.bare && q.x1 > a && q.x0 < b) ?? panels(it).filter(q => q.bare).sort((u, v) => Math.abs(u.x0 + u.x1 - a - b) - Math.abs(v.x0 + v.x1 - a - b))[0]
   for (let k = 0; k < 8; k++) { const q = at(); if (!q) return; const left = q.x0 > a - 3, right = q.x1 < b + 3; if (!left && !right) return
     const [l, r] = bends(it), X = lines(it); if (right && r && near(q.x1, it.w - r)) moveCurve(it, it.w - b - 3); else if (right && X.some(x => near(x, q.x1))) moveLine(it, q.x1, b + 3)

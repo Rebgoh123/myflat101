@@ -2,6 +2,7 @@ import { CATALOG, DEF } from './catalog'
 import { COVERED } from './fabrics'
 import { FILLS, plan, MOST as PARTS, sane, type Make } from './make'
 import { ROOMS, sized, type Like, type Look } from './looks'
+import { tidy } from './help'
 
 /**
  * Catalogues people make with an AI of their own. The app never talks to an AI: it writes the instructions,
@@ -72,15 +73,14 @@ ${KINDS.map(d => `${d.kind} = ${d.name} (usually ${d.w} x ${d.d} x ${d.h})`).joi
 `
 }
 
-const str = (v: unknown, n: number) => typeof v === 'string' || typeof v === 'number' ? String(v).replace(/[\u0000-\u001f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').trim().slice(0, n) : ''
 /** Centimetres from 204, "204 cm", "2,040 mm", "2.04 m" or 80". */
 function cm(v: unknown): number | undefined {
   if (typeof v === 'number') return v > 0 && isFinite(v) ? v : undefined
-  const m = /(\d[\d,]*\.?\d*)\s*(mm|cm|m\b|in\b|inch|inches|"|″)?/i.exec(str(v, 40)); if (!m) return
+  const m = /(\d[\d,]*\.?\d*)\s*(mm|cm|m\b|in\b|inch|inches|"|″)?/i.exec(tidy(v, 40)); if (!m) return
   const n = parseFloat(m[1].replace(/,/g, '')), u = (m[2] ?? 'cm').toLowerCase(); return n > 0 ? n * (u === 'mm' ? .1 : u === 'm' ? 100 : u === 'cm' ? 1 : 2.54) : undefined
 }
 function hex(v: unknown): string | undefined {
-  const s = str(v, 30).toLowerCase(); if (/^#[0-9a-f]{6}$/.test(s)) return s; if (/^#[0-9a-f]{3}$/.test(s)) return '#' + [...s.slice(1)].map(c => c + c).join('')
+  const s = tidy(v, 30).toLowerCase(); if (/^#[0-9a-f]{6}$/.test(s)) return s; if (/^#[0-9a-f]{3}$/.test(s)) return '#' + [...s.slice(1)].map(c => c + c).join('')
   if (!/^[a-z]{3,20}$/.test(s) || typeof document === 'undefined') return; const x = document.createElement('canvas').getContext('2d')!; x.fillStyle = '#010203'; x.fillStyle = s; return x.fillStyle === '#010203' || typeof x.fillStyle !== 'string' || x.fillStyle[0] !== '#' ? undefined : x.fillStyle
 }
 const WORDS: [RegExp, string | ((w?: number) => string)][] = [
@@ -101,23 +101,23 @@ export function check(r: Pick<Row, 'kind' | 'w' | 'd' | 'h'>, given: { w?: boole
 }
 function made(o: any): Make | undefined {
   const C = Array.isArray(o.columns) ? o.columns : []; if (!C.some((c: any) => Array.isArray(c?.sections) && c.sections.length)) return
-  const is = (v: unknown) => { const s = str(v, 20).toLowerCase().replace(/s$/, ''); return FILLS.find(f => f === s) ?? (/shel|open/.test(s) ? 'open' : /hidden|conceal|secret/.test(s) ? 'hidden' : /\btv\b|television/.test(s) ? 'tv' : /glass/.test(s) ? 'glass' : /draw/.test(s) ? 'drawer' : /door|cabinet/.test(s) ? 'door' : /rail|hang/.test(s) ? 'rail' : /gap|empty|knee|space/.test(s) ? 'gap' : 'open') }
-  const on = str(o.stands_on, 12).toLowerCase(), pull = str(o.handles, 12).toLowerCase().replace(/s$/, ''), paint = /paint|lacquer|white|laminate/.test(str(o.front_material, 30).toLowerCase())
+  const is = (v: unknown) => { const s = tidy(v, 20).toLowerCase().replace(/s$/, ''); return FILLS.find(f => f === s) ?? (/shel|open/.test(s) ? 'open' : /hidden|conceal|secret/.test(s) ? 'hidden' : /\btv\b|television/.test(s) ? 'tv' : /glass/.test(s) ? 'glass' : /draw/.test(s) ? 'drawer' : /door|cabinet/.test(s) ? 'door' : /rail|hang/.test(s) ? 'rail' : /gap|empty|knee|space/.test(s) ? 'gap' : 'open') }
+  const on = tidy(o.stands_on, 12).toLowerCase(), pull = tidy(o.handles, 12).toLowerCase().replace(/s$/, ''), paint = /paint|lacquer|white|laminate/.test(tidy(o.front_material, 30).toLowerCase())
   return sane({ cols: C.map((c: any) => ({ w: cm(c?.width) ?? 40, cells: (Array.isArray(c?.sections) ? c.sections : []).map((s: any) => ({ h: cm(s?.height) ?? 30, is: is(s?.is), n: typeof s?.count === 'number' ? s.count : undefined })) })), base: on, lift: cm(o.leg_height), pull: pull || 'none', front: hex(o.front_color) ? paint || !o.front_material ? 'paint' : 'wood' : undefined, airy: o.no_back === true })
 }
 function row(o: Record<string, unknown>, i: number): Row | null {
-  const name = str(o.name ?? o.title, 80); if (!name) return null
+  const name = tidy(o.name ?? o.title, 80); if (!name) return null
   const size = (o.size ?? o.dimensions) as Record<string, unknown> | undefined, sz = size && typeof size === 'object' ? size : {}, dia = cm(o.diameter ?? sz.diameter)
   let w = cm(o.width ?? o.w ?? sz.width ?? sz.w) ?? dia, d = cm(o.depth ?? o.d ?? sz.depth ?? sz.d) ?? dia, h = cm(o.height ?? o.h ?? sz.height ?? sz.h)
-  const make = made(o), kind = make ? 'made' : kindOf(str(o.type ?? o.kind ?? o.category, 60), name, w), D = DEF[kind], notes: string[] = []
+  const make = made(o), kind = make ? 'made' : kindOf(tidy(o.type ?? o.kind ?? o.category, 60), name, w), D = DEF[kind], notes: string[] = []
   // Millimetres written as plain numbers: every side is about ten times too big.
   if (D && w && w > D.w * 4 && [w, d, h].every((v, k) => !v || v > [D.w, D.d, D.h][k] * 3.5)) { w /= 10; if (d) d /= 10; if (h) h /= 10; notes.push('Sizes looked like millimetres, so they were changed to cm') }
-  const n = Math.round(Number(o.doors)), end = str(o.open_shelves, 12).toLowerCase(), way = str(o.shelves_open_to, 12).toLowerCase(), bw = cm(o.shelves_width)
+  const n = Math.round(Number(o.doors)), end = tidy(o.open_shelves, 12).toLowerCase(), way = tidy(o.shelves_open_to, 12).toLowerCase(), bw = cm(o.shelves_width)
   const built: Like | undefined = kind === 'builtin' ? { bay: end === 'left' || end === 'right' ? end : 'none', ...(way === 'front' || way === 'side' || way === 'both' ? { opens: way } : {}), ...(bw && bw >= 20 && bw <= 200 ? { bayW: bw } : {}), ...(n >= 1 && n <= 16 ? { doors: n } : {}), ...(o.dressing_table === true ? { vanity: true } : {}) } : undefined
-  const sd = (v: unknown) => { const s = str(v, 12).toLowerCase(); return s === 'left' || s === 'right' ? s as 'left' | 'right' : undefined }, sofa: Row['sofa'] = kind === 'sofaL' ? { ...(sd(o.turns) === 'left' ? { side: 'left' as const } : {}), ...(o.corner === true ? { corner: true } : {}) } : /^sofa[23]$/.test(kind) && sd(o.open_end) ? { end: sd(o.open_end) } : undefined
-  const at = (v: number | undefined, u: number) => v ? Math.min(1200, Math.max(.5, Math.round(v * 10) / 10)) : u, r = { kind, w: at(w, D?.w ?? 100), d: at(d, D?.d ?? 50), h: at(h, D?.h ?? 80) }, bad = check(r, { w: !!w, d: !!d, h: !!h }), url = str(o.url ?? o.link, 600)
+  const sd = (v: unknown) => { const s = tidy(v, 12).toLowerCase(); return s === 'left' || s === 'right' ? s as 'left' | 'right' : undefined }, sofa: Row['sofa'] = kind === 'sofaL' ? { ...(sd(o.turns) === 'left' ? { side: 'left' as const } : {}), ...(o.corner === true ? { corner: true } : {}) } : /^sofa[23]$/.test(kind) && sd(o.open_end) ? { end: sd(o.open_end) } : undefined
+  const at = (v: number | undefined, u: number) => v ? Math.min(1200, Math.max(.5, Math.round(v * 10) / 10)) : u, r = { kind, w: at(w, D?.w ?? 100), d: at(d, D?.d ?? 50), h: at(h, D?.h ?? 80) }, bad = check(r, { w: !!w, d: !!d, h: !!h }), url = tidy(o.url ?? o.link, 600)
   let link: string | undefined; try { const u = new URL(url); if (u.protocol === 'https:' && !u.username) link = u.href } catch { /* no usable link */ }
-  return { key: 'r' + i, use: !bad.length, name, ...r, color: hex(o.color ?? o.colour), color2: hex(o.color2 ?? o.colour2), material: str(o.material, 40).toLowerCase() || undefined, price: str(o.price, 30) || undefined, url: link, built, make, sofa, color3: make?.front ? hex(o.front_color) : undefined, notes: [...bad, ...notes] }
+  return { key: 'r' + i, use: !bad.length, name, ...r, color: hex(o.color ?? o.colour), color2: hex(o.color2 ?? o.colour2), material: tidy(o.material, 40).toLowerCase() || undefined, price: tidy(o.price, 30) || undefined, url: link, built, make, sofa, color3: make?.front ? hex(o.front_color) : undefined, notes: [...bad, ...notes] }
 }
 /** Every complete {...} in the text, even when the answer was cut short or has talk around it. */
 function objects(t: string) {
@@ -135,7 +135,7 @@ export function readAnswer(text: string): Read {
   const seen = new Set<string>(), rows: Row[] = []; let skipped = Math.max(0, from.length - MOST)
   for (const o of from.slice(0, MOST)) { const r = o && typeof o === 'object' ? row(o, rows.length) : null; if (!r) { skipped++; continue } const k = [r.name.toLowerCase(), r.w, r.d, r.h].join('|'); if (seen.has(k)) continue; seen.add(k); rows.push(r) }
   if (!rows.length) throw new Error(/\{/.test(text) ? 'No furniture could be read from that. Ask your AI to answer again in the exact shape it was given.' : 'There is no catalogue in that text. Copy the whole answer from your AI, including the block of code.')
-  const named = str(whole?.catalogue ?? whole?.catalog ?? whole?.shop ?? /"catalogue"\s*:\s*"([^"]{1,60})"/.exec(text)?.[1] ?? '', 40); return { name: named === 'Shop name' ? '' : named, rows, cut: got.left && !whole, skipped }
+  const named = tidy(whole?.catalogue ?? whole?.catalog ?? whole?.shop ?? /"catalogue"\s*:\s*"([^"]{1,60})"/.exec(text)?.[1] ?? '', 40); return { name: named === 'Shop name' ? '' : named, rows, cut: got.left && !whole, skipped }
 }
 /** A row as a piece of furniture the library can show. */
 export function toLook(r: Row, set: string, name: string): Look {

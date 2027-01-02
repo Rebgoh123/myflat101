@@ -1,12 +1,13 @@
 import { frontDoor } from './entrance'
-import { dist, faceAt, inside, project, type Pt } from './model'
+import { dist, faceAt, inside, placed, project, type Pt } from './model'
 import type { Engine } from './engine'
 import type { Kept } from './scene'
 import { lookAround, studio, FRAG, type Told } from './blender'
+import { nap } from './help'
 
 /** A walk through the finished home: one 360 picture for each standing spot, joined at the doorways. */
 export type Spot = { id: string; room: string; name: string; x: number; y: number; yaw: number }
-export type Way = { a: string; b: string; /** Where one steps through, in cm. */ at: Pt }
+type Way = { a: string; b: string; /** Where one steps through, in cm. */ at: Pt }
 export type Route = { spots: Spot[]; ways: Way[]; map: { name: string; poly: Pt[] }[] }
 export type Link = { to: string; x: number; y: number }
 export type Tour = { doc: string; /** What the home looked like, to notice later changes. */ sig: string; light: string; grade: string; made: number; route: Route; pics: Record<string, Blob> }
@@ -35,7 +36,7 @@ export function plotRoute(e: Engine): Route {
     }
   }
   const doors: { at: Pt; sides: [Pt, Pt] }[] = [], across = (a: Pt, b: Pt, m: Pt, off: number) => { const n = dist(a, b) || 1, x = -(b.y - a.y) / n * off, y = (b.x - a.x) / n * off; doors.push({ at: m, sides: [{ x: m.x + x, y: m.y + y }, { x: m.x - x, y: m.y - y }] }) }
-  for (const o of L.openings) { if (o.kind === 'window' || o.kind === 'half' || o.sill > 20) continue; const w = L.walls.find(w => w.id === o.wall); if (!w) continue; const n = dist(w.a, w.b) || 1; across(w.a, w.b, { x: w.a.x + (w.b.x - w.a.x) * o.at / n, y: w.a.y + (w.b.y - w.a.y) * o.at / n }, w.t / 2 + 14) }
+  for (const o of L.openings) { if (o.kind === 'window' || o.kind === 'half' || o.sill > 20) continue; const p = placed(L, o); if (p) across(p.w.a, p.w.b, p.c, p.w.t / 2 + 14) }
   for (const d of g.edges) if (d.wall.open) across(d.a, d.b, { x: (d.a.x + d.b.x) / 2, y: (d.a.y + d.b.y) / 2 }, 14)
   // A long hallway needs a stop of its own, or its doors could only be reached from far away.
   for (const f of rooms) for (let k = 0; k < 3; k++) {
@@ -54,7 +55,7 @@ export function plotRoute(e: Engine): Route {
   const order = [...seen]; return { spots: order.map(i => spots.find(s => s.id === i)!), ways: ways.filter(w => seen.has(w.a) && seen.has(w.b)), map: rooms.map(f => ({ name: f.room!.name, poly: f.poly })) }
 }
 /** The spots one can step to from here. Spots without a picture are passed straight through. */
-export function linksFrom(r: Route, id: string, have: (id: string) => boolean): Link[] {
+function linksFrom(r: Route, id: string, have: (id: string) => boolean): Link[] {
   const out: Link[] = [], seen = new Set([id]), q: { id: string; at?: Pt }[] = [{ id }]
   while (q.length) { const c = q.shift()!; for (const w of r.ways) { const n = w.a === c.id ? w.b : w.b === c.id ? w.a : ''; if (!n || seen.has(n)) continue; seen.add(n); const s = r.spots.find(s => s.id === n)!, here = r.spots.find(s => s.id === id)!, at = c.at ?? (s.room === here.room ? s : w.at); if (have(n)) out.push({ to: n, x: at.x, y: at.y }); else q.push({ id: n, at }) } }
   return out
@@ -65,14 +66,14 @@ export const SIZES: Record<string, [number, number]> = { draft: [4096, 32], good
 /** Takes the pictures one spot after another. Each finished one is handed over at once, so stopping loses nothing. */
 export async function makeTour(e: Engine, spots: Spot[], o: { grade: string; day: number; lampsOn: boolean; mood?: string }, tell: (i: number, t: Told) => void, done: (s: Spot, b: Blob) => Promise<void>, stop: () => boolean) {
   const kept: { now?: Kept } = {}, [width, samples] = SIZES[o.grade]
-  for (const [i, s] of spots.entries()) { if (stop()) return; e.stand(s.x, s.y, 0); await new Promise(r => setTimeout(r, 120)); const b = await studio(e, '360', { width, samples, day: o.day, lampsOn: o.lampsOn, mood: o.mood, kept }, t => tell(i, t), stop); if (!b) return; await done(s, b) }
+  for (const [i, s] of spots.entries()) { if (stop()) return; e.stand(s.x, s.y, 0); await nap(120); const b = await studio(e, '360', { width, samples, day: o.day, lampsOn: o.lampsOn, mood: o.mood, kept }, t => tell(i, t), stop); if (!b) return; await done(s, b) }
 }
 
 // ---------- kept in this browser, one tour for each project
 export { findTour, keepTour } from './tours'
 
 // ---------- looking at it
-export const TOUR_CSS = `.tour{position:relative;width:100%;height:100%;min-height:300px;overflow:hidden;background:#15171c;color:#fff;font:14px 'Geist Variable',system-ui,sans-serif}.tour canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none;outline:0}.tour canvas:active{cursor:grabbing}.tour canvas:focus-visible{outline:2px solid #fff;outline-offset:-4px}.tour .past{pointer-events:none;transition:opacity .45s ease}.tour .past.off{opacity:0}
+const TOUR_CSS = `.tour{position:relative;width:100%;height:100%;min-height:300px;overflow:hidden;background:#15171c;color:#fff;font:14px 'Geist Variable',system-ui,sans-serif}.tour canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none;outline:0}.tour canvas:active{cursor:grabbing}.tour canvas:focus-visible{outline:2px solid #fff;outline-offset:-4px}.tour .past{pointer-events:none;transition:opacity .45s ease}.tour .past.off{opacity:0}
 .tour button{font:inherit;color:inherit;border:0;cursor:pointer}.tour .glass{background:#2b2d32d9;border-radius:10px}.tour :is(button,a):focus-visible{outline:2px solid #fff;outline-offset:2px}
 .tour .pin{will-change:transform;position:absolute;left:0;top:0;height:34px;padding:0 14px;background:#1f2125c7;border-radius:17px;font-weight:500;white-space:nowrap}.tour .pin::before{content:'';position:absolute;left:50%;top:100%;width:1.5px;height:calc(var(--s,24px) - 8px);margin-left:-.75px;background:#ffffffb3}.tour .pin::after{content:'';position:absolute;left:50%;top:calc(100% + var(--s,24px) - 9px);width:42px;height:18px;margin-left:-21px;background:#fff;clip-path:polygon(50% 0,100% 100%,50% 62%,0 100%)}.tour .pin:hover,.tour .pin:focus-visible{background:#fff;color:#15171c}
 .tour .side{position:absolute;left:14px;top:14px;width:min(232px,38%);padding:10px 12px 12px;box-sizing:border-box}.tour .where{margin:0;font-weight:600;font-size:15px;line-height:20px}.tour .map{display:block;width:100%;max-height:190px;margin-top:10px}.tour .map polygon{fill:#ffffff1f;stroke:#fffc;stroke-width:8;stroke-linejoin:round}.tour .map .dot{fill:#fff;cursor:pointer}.tour .map .dot:hover{fill:#8fc1ff}.tour .map .dot.on{fill:#3b8cff}.tour .map .see{fill:#3b8cff;opacity:.55;pointer-events:none}
@@ -81,7 +82,7 @@ export const TOUR_CSS = `.tour{position:relative;width:100%;height:100%;min-heig
 .tour .plan{position:absolute;inset:0;background:#2a2d33;display:flex;align-items:center;padding:66px 14px 20px;box-sizing:border-box;overflow:auto}.tour .plan[hidden]{display:none}.tour .plan img{margin:auto;max-width:100%;max-height:100%;object-fit:contain;cursor:zoom-in}.tour .plan.big{display:block}.tour .plan.big img{display:block;max-width:none;max-height:none;width:max(1500px,160%);cursor:zoom-out}
 @media (max-width:699px){.tour .side{top:62px;width:132px;padding:8px}.tour .where{font-size:13px;line-height:17px}.tour .map{margin-top:6px}.tour .tabs{left:14px;transform:none}.tour .tabs button{padding:0 10px}}`
 /** The viewer. Plain code with nothing from outside, so the same function also runs in a saved page. */
-export function tourView(root: HTMLElement, T: Shown, look: typeof lookAround, frag: string, css: string) {
+function tourView(root: HTMLElement, T: Shown, look: typeof lookAround, frag: string, css: string) {
   const el = <K extends keyof HTMLElementTagNameMap>(t: K, c: string, s = '') => { const n = document.createElement(t); n.className = c; if (s) n.textContent = s; box.append(n); return n }, NS = 'http://www.w3.org/2000/svg'
   const box = document.createElement('div'); box.className = 'tour'; const st = document.createElement('style'); st.textContent = css; box.append(st); root.append(box)
   const cv = el('canvas', ''); cv.tabIndex = 0; cv.setAttribute('aria-label', 'Tour. Drag or use the arrow keys to look around.'); const pins = el('div', ''), side = el('div', 'side glass'), where = el('p', 'where'); where.setAttribute('aria-live', 'polite'); side.append(where)

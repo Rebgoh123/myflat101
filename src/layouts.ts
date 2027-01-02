@@ -1,9 +1,10 @@
 // A few ways to live in the same home. Each one is worked out from the walls that are there: nothing structural is ever touched.
 import { furnishRoom, joined } from './furnish'
 import { slideTo } from './recipes'
-import { analyse, clamp, dist, extent, faceAt, inside, OPENING, overlap, project, syncRooms, uid, type Edge, type Face, type Graph, type Item, type Level, type Pt, type Wall } from './model'
+import { along, analyse, clamp, dist, extent, faceAt, inside, OPENING, overlap, placed, project, syncRooms, uid, type Edge, type Face, type Graph, type Item, type Level, type Pt, type Wall } from './model'
 import { call } from './rooms'
 import { hack, isOuter, runs } from './walls'
+import { nap } from './help'
 
 export type Plan = Pick<Level, 'walls' | 'openings' | 'rooms'>
 export type Layout = { id: string; name: string; note: string; /** Walls put up. */ up: Pt[][]; /** Walls taken down. */ down: Pt[][]; /** Sofas and beds against other walls. */ turned: boolean; plan: Plan; items: Item[]; /** The room that was opened up, when the dining table has to go there. */ join?: Pt[] }
@@ -40,7 +41,7 @@ export const learn = (n: [string, Room][]) => { for (const [k, r] of n) known.se
 function work(L: Level, f: Face, mine: Item[], turned: boolean) { const a = furnishRoom(L, f, mine); if (!turned || !f.room || !['living', 'dining', 'bedroom'].includes(f.room.type)) return a; const b = furnishRoom(L, f, mine, a.items); /* A bed that can only turn by breaking the rules stays where it was. */ return b.missed.length > a.missed.length || f.room.type === 'bedroom' && b.cost > a.cost + 130 ? a : b }
 function fill(L: Level, turned = false) { const g = analyse(L), own = L.items.filter(kept), items = [...own], missed: string[] = []; for (const f of g.faces) if (usable(f)) { const r = arrange({ ...L, items: own }, f, own.filter(i => faceAt(g, i) === f), turned); items.push(...r.items); missed.push(...r.missed) } return { items, missed } }
 
-const spot = (L: Level, o: Level['openings'][number]) => { const w = L.walls.find(w => w.id === o.wall)!, n = dist(w.a, w.b) || 1; return { x: w.a.x + (w.b.x - w.a.x) * o.at / n, y: w.a.y + (w.b.y - w.a.y) * o.at / n } }
+const spot = (L: Level, o: Level['openings'][number]) => placed(L, o)!.c
 const onEdge = (p: Pt, f: Face) => f.poly.some((a, i) => project(p, a, f.poly[(i + 1) % f.poly.length]).d < 4)
 type Cut = { a: Pt; b: Pt; small: Face; rest: Face; L: Level }
 /** Every straight wall that could divide a room, with the area each side would get. */
@@ -70,7 +71,6 @@ function build(L: Level, c: Cut, was: string, kind: 'gap' | 'door' | 'sliding', 
 }
 const holes = (L: Level, f: Face, window: boolean) => L.openings.filter(o => (o.kind === 'window') === window && onEdge(spot(L, o), f))
 /** Lets the page breathe between two tries. */
-const pause = () => new Promise(r => setTimeout(r, 0))
 /** Nothing that people need every day got lost: a sofa and a place to eat. */
 const lives = (r: { items: Item[] }) => r.items.some(i => i.kind.startsWith('sofa')) && r.items.some(i => i.kind.startsWith('table') && i.kind !== 'tablelamp')
 const best = <T,>(list: T[], score: (t: T) => number) => list.map(t => ({ t, s: score(t) })).filter(q => q.s > -1e6).sort((a, b) => b.s - a.s).map(q => q.t)
@@ -80,7 +80,7 @@ async function study(L: Level, g: Graph, only?: string) {
   for (const f of g.faces.filter(f => f.room && (!only || f.room.id === only) && (f.room.type === 'living' || f.room.type === 'dining') && f.area > 2.2e5).sort((a, b) => b.area - a.area)) {
     const lines = L.walls.filter(w => w.open), C = cuts(L, f, [4.4, 9], 13, 190).filter(c => !holes(L, c.small, false).length && !lines.some(w => onEdge({ x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 }, c.small)))
     for (const c of best(C, c => -Math.abs(c.small.area / 1e4 - 6.5) * 12 + (holes(L, c.small, true).length ? 15 : 0) - (holes(L, c.rest, true).length ? 0 : 30) - dist(c.a, c.b) / 40).slice(0, 10)) {
-      const len = dist(c.a, c.b), w = clamp(len - 70, 90, 180), T = build(L, c, f.room!.id, len > 190 ? 'sliding' : 'door', len > 190 ? w : 80, 'Study', 'study', len / 2), r = fill(T); await pause(); if (!lives(r) || !r.items.some(i => i.kind === 'desk' && inside(i, c.small.poly))) continue
+      const len = dist(c.a, c.b), w = clamp(len - 70, 90, 180), T = build(L, c, f.room!.id, len > 190 ? 'sliding' : 'door', len > 190 ? w : 80, 'Study', 'study', len / 2), r = fill(T); await nap(); if (!lives(r) || !r.items.some(i => i.kind === 'desk' && inside(i, c.small.poly))) continue
       return { T, r, up: [[c.a, c.b]] } } }
   return null
 }
@@ -101,7 +101,7 @@ async function dresser(L: Level, g: Graph, only?: string) {
     const C = cuts(L, f, [3, 7.8], 8, 150).filter(c => holes(L, c.rest, true).length > 0); let top = null as { T: Level; c: Cut; cost: number } | null
     for (const c of best(C, c => -Math.abs(c.small.area / 1e4 - 4.8) * 10 - holes(L, c.small, true).length * 25 - dist(c.a, c.b) / 50).slice(0, 6)) { for (const end of [0, 1]) {
       const len = dist(c.a, c.b), w = len >= 190 ? 150 : 90, T = build(L, c, f.room!.id, w > 100 ? 'sliding' : 'gap', w, 'Walk-in wardrobe', 'other', end ? len - w / 2 - 14 : w / 2 + 14), o = T.openings[T.openings.length - 1]; if (o.kind === 'sliding') o.panels = 2
-      const small = T.rooms.find(r => r.name === 'Walk-in wardrobe'), cost = small ? rate(T, [f.room!.id, small.id]) : null; if (cost !== null && cost < (top?.cost ?? 1e9)) top = { T, c, cost } } await pause() }
+      const small = T.rooms.find(r => r.name === 'Walk-in wardrobe'), cost = small ? rate(T, [f.room!.id, small.id]) : null; if (cost !== null && cost < (top?.cost ?? 1e9)) top = { T, c, cost } } await nap() }
     if (top) return { T: top.T, r: fill(top.T), up: [[top.c.a, top.c.b]], room: f.room!.name } }
   return null
 }
@@ -119,7 +119,7 @@ async function suite(L: Level, g: Graph) {
         const o1 = T.openings[T.openings.length - 1]; let swings = false; if (w === 90 && !slideTo(T, o1)) { swings = true; const l = dist(W.a, W.b) || 1, q = { x: m.x - (W.b.y - W.a.y) / l * (W.t / 2 + 8), y: m.y + (W.b.x - W.a.x) / l * (W.t / 2 + 8) }; o1.kind = 'door'; delete o1.panels; o1.w = 80; o1.h = Math.min(210, T.height - 5); if (!inside(q, f.poly)) o1.flip = true; if (at > l / 2) o1.hinge = true }
         // The old door stays in the wall, locked. That is cheap and easy to undo.
         for (const o of T.openings) if (o !== o1 && o.kind === 'door') { const q = spot(T, o); if (onEdge(q, f) && !onEdge(q, main)) o.shut = true }
-        const l = dist(W.a, W.b), P = (t: number) => ({ x: W.a.x + (W.b.x - W.a.x) * t / l, y: W.a.y + (W.b.y - W.a.y) * t / l }), blocked = T.openings.some(o => { const q = spot(T, o); return o !== o1 && o.kind === 'door' && !o.shut && dist(q, P(at)) < (o.w + w) / 2 + 20 }), base = rate(T, [main.room!.id, r.id]), cost = base === null ? null : base + (blocked ? 90 : 0) + (swings ? 40 : 0); if (cost !== null && cost + (w < 160 ? 15 : 0) < (top?.cost ?? 1e9)) top = { T, at: [P(at - w / 2), P(at + w / 2)], cost: cost + (w < 160 ? 15 : 0), room: f.room!.name } } await pause() } }
+        const l = dist(W.a, W.b), P = (t: number) => ({ x: W.a.x + (W.b.x - W.a.x) * t / l, y: W.a.y + (W.b.y - W.a.y) * t / l }), blocked = T.openings.some(o => { const q = spot(T, o); return o !== o1 && o.kind === 'door' && !o.shut && dist(q, P(at)) < (o.w + w) / 2 + 20 }), base = rate(T, [main.room!.id, r.id]), cost = base === null ? null : base + (blocked ? 90 : 0) + (swings ? 40 : 0); if (cost !== null && cost + (w < 160 ? 15 : 0) < (top?.cost ?? 1e9)) top = { T, at: [P(at - w / 2), P(at + w / 2)], cost: cost + (w < 160 ? 15 : 0), room: f.room!.name } } await nap() } }
   return top && { T: top.T, r: fill(top.T), down: [top.at], room: top.room }
 }
 /** Takes down what stands between two rooms, as far as it may come down. */
@@ -152,7 +152,7 @@ function closed(L: Level, g: Graph) {
   const lived = (f?: Face) => f?.room?.type === 'living' || f?.room?.type === 'dining', between = (a: Pt, b: Pt) => { const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, n = dist(a, b) || 1, S = [1, -1].map(q => faceAt(g, { x: m.x - (b.y - a.y) / n * 14 * q, y: m.y + (b.x - a.x) / n * 14 * q })); return S.includes(k) && S.some(lived) }
   const lines = new Set(g.edges.filter(e => e.wall.open && between(e.a, e.b)).map(e => e.wall.open)), T = copy(L), up: Pt[][] = [], group = T.walls.filter(w => w.open && lines.has(w.open)).sort((a, b) => dist(b.a, b.b) - dist(a.a, a.b))
   if (group.length) { group.forEach((w, i) => { delete w.open; w.t = 10; w.added = true; up.push([{ ...w.a }, { ...w.b }]); const n = dist(w.a, w.b); if (!i) { const glass = n >= 190; T.openings.push({ id: uid(), wall: w.id, kind: glass ? 'sliding' : 'door', at: n / 2, w: glass ? clamp(n - 60, 130, 240) : Math.min(80, n - 20), h: Math.min(210, T.height - 5), sill: 0, ...(glass ? { panels: 2 } : {}) }) } }); if (dist(group[0].a, group[0].b) < 90) return null }
-  else { const o = T.openings.filter(o => o.kind === 'gap' && o.w >= 100).find(o => { const w = T.walls.find(w => w.id === o.wall)!, p = spot(T, o), n = dist(w.a, w.b) || 1, u = { x: (w.b.x - w.a.x) / n, y: (w.b.y - w.a.y) / n }; return between({ x: p.x - u.x * 10, y: p.y - u.y * 10 }, { x: p.x + u.x * 10, y: p.y + u.y * 10 }) }); if (!o) return null; o.kind = 'sliding'; o.h = Math.min(o.h, 210); const w = T.walls.find(w => w.id === o.wall)!, n = dist(w.a, w.b) || 1, at = (t: number) => ({ x: w.a.x + (w.b.x - w.a.x) * t / n, y: w.a.y + (w.b.y - w.a.y) * t / n }); up.push([at(o.at - o.w / 2), at(o.at + o.w / 2)]) }
+  else { const o = T.openings.filter(o => o.kind === 'gap' && o.w >= 100).find(o => { const { u, c: p } = placed(T, o)!; return between({ x: p.x - u.x * 10, y: p.y - u.y * 10 }, { x: p.x + u.x * 10, y: p.y + u.y * 10 }) }); if (!o) return null; o.kind = 'sliding'; o.h = Math.min(o.h, 210); const w = T.walls.find(w => w.id === o.wall)!, at = (t: number) => along(w, t); up.push([at(o.at - o.w / 2), at(o.at + o.w / 2)]) }
   syncRooms(T); if (analyse(T).faces.length !== g.faces.length) return null; const r = fill(T); return r.items.some(i => i.kind === 'hob') && r.items.some(i => i.kind === 'sink') ? { T, r, up } : null
 }
 /** A low wall with glass above between the kitchen and the living room, and an open way through beside it. */
@@ -169,9 +169,9 @@ function halfOpen(L: Level, g: Graph) {
     return null }
   // A wide doorway already there: part of it is filled in, unless something was built in it.
   const wide = L.openings.filter(o => o.kind === 'gap' && o.w >= 200).find(o => { const p = spot(L, o); return E.some(e => e.wall.id === o.wall && project(p, e.a, e.b).d < 3) && !L.items.some(i => kept(i) && dist(i, p) < i.w / 2 + 30 && i.elev < 100) })
-  if (wide) for (const end of [0, 1]) { const T = copy(L), o = T.openings.find(o => o.id === wide.id)!, w = T.walls.find(w => w.id === o.wall)!, n = dist(w.a, w.b) || 1, a = o.at - o.w / 2, b = o.at + o.w / 2, at = (t: number) => ({ x: w.a.x + (w.b.x - w.a.x) * t / n, y: w.a.y + (w.b.y - w.a.y) * t / n }), from = end ? a : a + 105, to = end ? b - 105 : b; o.w = 95; o.at = end ? b - 47.5 : a + 47.5; low(T, w.id, (from + to) / 2, to - from); const r = good(T); if (r) return { T, r, up: [[at(from), at(to)]], down: [] as Pt[][] } }
+  if (wide) for (const end of [0, 1]) { const T = copy(L), o = T.openings.find(o => o.id === wide.id)!, w = T.walls.find(w => w.id === o.wall)!, a = o.at - o.w / 2, b = o.at + o.w / 2, at = (t: number) => along(w, t), from = end ? a : a + 105, to = end ? b - 105 : b; o.w = 95; o.at = end ? b - 47.5 : a + 47.5; low(T, w.id, (from + to) / 2, to - from); const r = good(T); if (r) return { T, r, up: [[at(from), at(to)]], down: [] as Pt[][] } }
   const free = E.filter(e => !e.wall.fixed && !isOuter(L, g, e.wall.id, (e.from + e.to) / 2)).flatMap(e => runs(L, e.wall.id).map(q => ({ e, a: Math.max(q[0], e.from) + 6, b: Math.min(q[1], e.to) - 6 }))).filter(q => q.b - q.a >= 90).sort((p, q) => q.b - q.a - (p.b - p.a))[0]; if (!free) return null
-  const T = copy(L), w = T.walls.find(w => w.id === free.e.wall.id)!, n = dist(w.a, w.b) || 1, at = (t: number) => ({ x: w.a.x + (w.b.x - w.a.x) * t / n, y: w.a.y + (w.b.y - w.a.y) * t / n }); low(T, w.id, (free.a + free.b) / 2, free.b - free.a); const r = good(T); return r ? { T, r, up: [] as Pt[][], down: [[at(free.a), at(free.b)]] } : null
+  const T = copy(L), w = T.walls.find(w => w.id === free.e.wall.id)!, at = (t: number) => along(w, t); low(T, w.id, (free.a + free.b) / 2, free.b - free.a); const r = good(T); return r ? { T, r, up: [] as Pt[][], down: [[at(free.a), at(free.b)]] } : null
 }
 /** The living room in the middle and bedrooms on both sides: one bedroom is opened up and built again at the far end. */
 async function dumbbell(L: Level, g: Graph, wide = false) {
@@ -184,25 +184,24 @@ async function dumbbell(L: Level, g: Graph, wide = false) {
     const G = analyse(B), old = G.faces.find(z => z.room?.id === f.room!.id), rest = G.faces.find(z => z.room?.id === live.room!.id), o = old && rest && opened(B, G, old, rest, false); if (!o) continue; let T = o.T; const down = [...o.down], gone = [f.room!.name]; if (analyse(T).faces.length !== g.faces.length) continue
     // The big one: the next bedroom opens up as well, so the middle of the home is one wide room with a bedroom at each end.
     if (wide) { const H = analyse(T), mid = H.faces.find(z => z.room?.id === live.room!.id), more = mid && beds.filter(b => b !== f && !/main|master/i.test(b.room!.name)).map(b => { const z = H.faces.find(z => z.room?.id === b.room!.id); return { b, o: z ? opened(T, H, z, mid, false) : null } }).filter(x => x.o && analyse(x.o.T).faces.length === g.faces.length - 1).sort((p, q) => total(q.o) - total(p.o))[0]; if (!more?.o) continue; T = more.o.T; down.push(...more.o.down); gone.push(more.b.room!.name) }
-    const r = fill(T); await pause(); if (!lives(r) || !r.items.some(i => i.kind.startsWith('bed') && inside(i, c.small.poly)) || !r.items.some(i => (i.kind === 'builtin' || i.kind === 'wardrobe') && inside(i, c.small.poly))) continue; return { T, r, up: [[c.a, c.b]], down, room: wide ? gone.join(' and ') : f.room!.name } }
+    const r = fill(T); await nap(); if (!lives(r) || !r.items.some(i => i.kind.startsWith('bed') && inside(i, c.small.poly)) || !r.items.some(i => (i.kind === 'builtin' || i.kind === 'wardrobe') && inside(i, c.small.poly))) continue; return { T, r, up: [[c.a, c.b]], down, room: wide ? gone.join(' and ') : f.room!.name } }
   return null
 }
 const where = (L: Level, items: Item[]) => { const g = analyse(L); return new Set(items.filter(i => /^(sofa|bed|tvunit)/.test(i.kind)).map(i => faceAt(g, i)?.room?.id + i.kind.slice(0, 3) + i.rot)) }
 /** The ideas that work in this home, one at a time so that the page stays quick. */
 /** For checking: how many places a wall could go in each room. */
-export const chances = (L: Level) => { const g = analyse(L); return g.faces.filter(f => f.room).map(f => [f.room!.name, +(f.area / 1e4).toFixed(1), cuts(L, f, [3, 14], 8, 150).map(c => [Math.round(c.a.x), Math.round(c.a.y), Math.round(c.b.x), Math.round(c.b.y), +(c.small.area / 1e4).toFixed(1), holes(L, c.small, true).length, holes(L, c.small, false).length].join('/'))]) }
 export async function* layouts(start: Level): AsyncGenerator<Layout> {
   const L = copy(start), g = analyse(L), plan = ({ walls, openings, rooms }: Level): Plan => ({ walls, openings, rooms }), base = fill(L)
-  yield { id: 'plain', name: 'As it is', note: 'All your walls stay', up: [], down: [], turned: false, plan: plan(L), items: base.items }; await pause()
+  yield { id: 'plain', name: 'As it is', note: 'All your walls stay', up: [], down: [], turned: false, plan: plan(L), items: base.items }; await nap()
   // A big living room comes first: a middle bedroom that can be hacked joins it. The small dumbbell is only offered when the big one cannot be built.
-  const b = larger(L, g); if (b) yield { id: 'larger', name: 'Bigger living room', note: `${b.room} becomes part of it`, up: [], down: b.down, turned: false, plan: plan(b.T), items: b.r.items, join: b.join }; await pause()
-  const w = await dumbbell(L, g, true); if (w) yield { id: 'wide', name: 'Big dumbbell', note: `${w.room} open up into one big living room, with a bedroom at each end`, up: w.up, down: w.down, turned: false, plan: plan(w.T), items: w.r.items }; await pause()
-  const m = w ? null : await dumbbell(L, g); if (m) yield { id: 'dumbbell', name: 'Dumbbell', note: `Living room in the middle, ${m.room} moves to the other side`, up: m.up, down: m.down, turned: false, plan: plan(m.T), items: m.r.items }; await pause()
-  const t = fill(L, true), was = where(L, base.items); if ([...where(L, t.items)].some(k => !was.has(k))) yield { id: 'turned', name: 'Turned around', note: [...where(L, t.items)].some(k => !was.has(k) && !/bed[-\d.]*$/.test(k)) ? 'Same walls, sofa and beds in other places' : 'Same walls, beds in other places', up: [], down: [], turned: true, plan: plan(L), items: t.items }; await pause()
-  const s = await study(L, g); if (s) yield { id: 'study', name: 'With a study', note: 'A new wall and glass doors make a room to work in', up: s.up, down: [], turned: false, plan: plan(s.T), items: s.r.items }; await pause()
-  const d = await dresser(L, g); if (d) yield { id: 'dresser', name: 'Walk-in wardrobe', note: `A new wall with glass doors in ${d.room}`, up: d.up, down: [], turned: false, plan: plan(d.T), items: d.r.items }; await pause()
-  const u = await suite(L, g); if (u) yield { id: 'suite', name: 'Walk-in wardrobe and study', note: `${u.room} joins the main bedroom through glass doors`, up: [], down: u.down, turned: false, plan: plan(u.T), items: u.r.items }; await pause()
-  const k = kitchen(L, g); if (k) yield { id: 'kitchen', name: 'Open kitchen', note: 'Kitchen wall taken down', up: [], down: k.down, turned: false, plan: plan(k.T), items: k.r.items }; await pause()
-  const h = halfOpen(L, g); if (h) yield { id: 'half', name: 'Half-open kitchen', note: 'A low wall with glass above, so you can see through', up: h.up, down: h.down, turned: false, plan: plan(h.T), items: h.r.items }; await pause()
-  const c = closed(L, g); if (c) yield { id: 'closed', name: 'Closed kitchen', note: 'Glass doors keep smoke and smell out of the living room', up: c.up, down: [], turned: false, plan: plan(c.T), items: c.r.items }; await pause()
+  const b = larger(L, g); if (b) yield { id: 'larger', name: 'Bigger living room', note: `${b.room} becomes part of it`, up: [], down: b.down, turned: false, plan: plan(b.T), items: b.r.items, join: b.join }; await nap()
+  const w = await dumbbell(L, g, true); if (w) yield { id: 'wide', name: 'Big dumbbell', note: `${w.room} open up into one big living room, with a bedroom at each end`, up: w.up, down: w.down, turned: false, plan: plan(w.T), items: w.r.items }; await nap()
+  const m = w ? null : await dumbbell(L, g); if (m) yield { id: 'dumbbell', name: 'Dumbbell', note: `Living room in the middle, ${m.room} moves to the other side`, up: m.up, down: m.down, turned: false, plan: plan(m.T), items: m.r.items }; await nap()
+  const t = fill(L, true), was = where(L, base.items); if ([...where(L, t.items)].some(k => !was.has(k))) yield { id: 'turned', name: 'Turned around', note: [...where(L, t.items)].some(k => !was.has(k) && !/bed[-\d.]*$/.test(k)) ? 'Same walls, sofa and beds in other places' : 'Same walls, beds in other places', up: [], down: [], turned: true, plan: plan(L), items: t.items }; await nap()
+  const s = await study(L, g); if (s) yield { id: 'study', name: 'With a study', note: 'A new wall and glass doors make a room to work in', up: s.up, down: [], turned: false, plan: plan(s.T), items: s.r.items }; await nap()
+  const d = await dresser(L, g); if (d) yield { id: 'dresser', name: 'Walk-in wardrobe', note: `A new wall with glass doors in ${d.room}`, up: d.up, down: [], turned: false, plan: plan(d.T), items: d.r.items }; await nap()
+  const u = await suite(L, g); if (u) yield { id: 'suite', name: 'Walk-in wardrobe and study', note: `${u.room} joins the main bedroom through glass doors`, up: [], down: u.down, turned: false, plan: plan(u.T), items: u.r.items }; await nap()
+  const k = kitchen(L, g); if (k) yield { id: 'kitchen', name: 'Open kitchen', note: 'Kitchen wall taken down', up: [], down: k.down, turned: false, plan: plan(k.T), items: k.r.items }; await nap()
+  const h = halfOpen(L, g); if (h) yield { id: 'half', name: 'Half-open kitchen', note: 'A low wall with glass above, so you can see through', up: h.up, down: h.down, turned: false, plan: plan(h.T), items: h.r.items }; await nap()
+  const c = closed(L, g); if (c) yield { id: 'closed', name: 'Closed kitchen', note: 'Glass doors keep smoke and smell out of the living room', up: c.up, down: [], turned: false, plan: plan(c.T), items: c.r.items }; await nap()
 }

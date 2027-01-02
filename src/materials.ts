@@ -4,10 +4,11 @@ import type { Role } from './catalog'
 import { assetUrl } from './files'
 import { drawStone, SH, STONE, SW } from './stone'
 import StoneWorker from './stone.worker?worker&inline'
+import { nap } from './help'
 const URLS = import.meta.glob('./assets/tex/*.webp', { query: '?url', eager: true, import: 'default' }) as Record<string, string>
 const cache = new Map<string, THREE.Texture>()
 const busy = new Set<string>()
-export const texturesReady = async () => { while (busy.size) await new Promise(r => setTimeout(r, 30)) }
+export const texturesReady = async () => { while (busy.size) await nap(30) }
 let onLoad = () => {}
 export const onTexture = (f: () => void) => { onLoad = f }
 // metres covered by one repeat of each photographed surface
@@ -49,13 +50,6 @@ export const mirror = () => once('mirror', () => new THREE.MeshStandardMaterial(
 /** Thin see-through day curtain. */
 export const voile = (color: string) => once('voile|' + color, () => new THREE.MeshStandardMaterial({ color, roughness: 1, side: THREE.DoubleSide, transparent: true, opacity: .42, depthWrite: false }))
 export const sheer = (color: string) => once('sheer|' + color, () => new THREE.MeshStandardMaterial({ color, map: tex('linen', 'd'), normalMap: tex('linen', 'n'), roughness: 1, side: THREE.DoubleSide }))
-export const cloth = (color: string) => surface('linen', color, { side: THREE.DoubleSide, bump: .6 })
-/** Pinstriped cotton, drawn once per colour pair. One repeat covers 24 cm. */
-export const stripes = (base: string, line: string) => once(`st|${base}|${line}`, () => {
-  const c = document.createElement('canvas'); c.width = 512; c.height = 64; const x = c.getContext('2d')!; x.fillStyle = base; x.fillRect(0, 0, 512, 64); x.fillStyle = line; for (let i = 0; i < 4; i++) { x.globalAlpha = .85; x.fillRect(60 + i * 128, 0, 6, 64) }
-  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.setScalar(1 / .24); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8
-  return new THREE.MeshStandardMaterial({ map: t, roughness: 1, side: THREE.DoubleSide })
-})
 /** Concrete-look porcelain, 60 × 120 cm, staggered with fine joints. Drawn from the photographed concrete. */
 let slabs: THREE.CanvasTexture | null = null
 const slabTex = () => { if (slabs) return slabs
@@ -121,7 +115,6 @@ export function floorPic(kind: FloorKind, color: string): Promise<string> {
 /** Floor pictures people brought in, by the kind their rooms carry. */
 const mine = new Map<string, Pattern>()
 export const ownFloors = (l?: Pattern[]) => l?.forEach(p => mine.set('own_' + p.id, p))
-export const ownFloor = (kind: string) => mine.get(kind)
 function ownTex(p: Pattern) {
   const id = 'own' + p.id + p.w, t = new THREE.Texture(); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(100 / p.w, 100 / p.h); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 16; const im = new Image(); t.image = im; busy.add(id); im.onload = () => { t.needsUpdate = true; busy.delete(id); onLoad() }; im.onerror = () => busy.delete(id); im.src = p.src; return t
 }
@@ -212,7 +205,7 @@ export function swatchPic(name: string, a: string, b?: string) {
 
 /** Wall tiles with real grout, drawn once per size and colour: colour, bumps and shine. Sizes in cm. */
 type Tile = { w: number; h: number; nx: number; ny: number; gap: number; shift?: boolean; vary: number; round: number }
-export const TILES: Record<string, Tile> = { big: { w: 60, h: 120, nx: 2, ny: 1, gap: .4, vary: .035, round: .3 }, square: { w: 10, h: 10, nx: 10, ny: 10, gap: .3, vary: .07, round: .5 }, subway: { w: 20, h: 7.5, nx: 5, ny: 12, gap: .25, shift: true, vary: .06, round: .45 }, kitkat: { w: 2.4, h: 14.5, nx: 30, ny: 5, gap: .2, vary: .1, round: .5 } }
+const TILES: Record<string, Tile> = { big: { w: 60, h: 120, nx: 2, ny: 1, gap: .4, vary: .035, round: .3 }, square: { w: 10, h: 10, nx: 10, ny: 10, gap: .3, vary: .07, round: .5 }, subway: { w: 20, h: 7.5, nx: 5, ny: 12, gap: .25, shift: true, vary: .06, round: .45 }, kitkat: { w: 2.4, h: 14.5, nx: 30, ny: 5, gap: .2, vary: .1, round: .5 } }
 const relief = new Map<string, { n: THREE.CanvasTexture; r: THREE.CanvasTexture; cells: [number, number, number, number, number][]; W: number; H: number }>()
 function tileRelief(id: string) {
   const hit = relief.get(id); if (hit) return hit; const t = TILES[id], S = Math.min(2048, 14 * Math.max(t.w * t.nx, t.h * t.ny)) / Math.max(t.w * t.nx, t.h * t.ny), W = Math.round(t.w * t.nx * S), H = Math.round(t.h * t.ny * S), q = (v: number) => v * S

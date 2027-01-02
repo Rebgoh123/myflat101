@@ -1,5 +1,5 @@
 // Works out what each room probably is, so a person only has to correct the odd one.
-import { analyse, dist, faceAt, inside, type Face, type Graph, type Level, type RoomType } from './model'
+import { analyse, bothSides, dist, faceAt, inside, placed, type Face, type Graph, type Level, type RoomType } from './model'
 /** What a person can say a room is, with the name it gets. */
 export const USES: [string, RoomType, string][] = [['livdin', 'living', 'Living and dining'], ['living', 'living', 'Living room'], ['dining', 'dining', 'Dining'], ['main', 'bedroom', 'Main bedroom'], ['bed', 'bedroom', 'Bedroom'], ['kitchen', 'kitchen', 'Kitchen'], ['bath', 'bath', 'Bathroom'], ['study', 'study', 'Study'], ['yard', 'utility', 'Service yard'], ['balcony', 'balcony', 'Balcony'], ['shelter', 'other', 'Bomb shelter'], ['store', 'other', 'Store room'], ['', 'other', 'Something else']]
 export const useOf = (r: { name: string; type: RoomType }) => r.type === 'other' ? /shelter|bomb/i.test(r.name) ? 'shelter' : /store/i.test(r.name) ? 'store' : '' : r.type === 'living' ? /din/i.test(r.name) ? 'livdin' : 'living' : r.type === 'bedroom' ? /main|master/i.test(r.name) ? 'main' : 'bed' : r.type === 'utility' ? 'yard' : r.type
@@ -37,7 +37,7 @@ export function guess(L: Level, g: Graph): Map<string, string> {
   const out = new Map<string, string>(), F = g.faces.filter(f => f.room), left = new Set(F.filter(f => unnamed(f.room!))), say = (f: Face | undefined, u: string) => { if (f && left.delete(f)) out.set(f.room!.id, u) }, m2 = (f: Face) => f.area / 1e4
   const next = new Map<Face, Set<Face>>(), wins = new Map<Face, number>(); for (const f of F) { next.set(f, new Set()); wins.set(f, 0) }
   for (const o of L.openings) {
-    const w = L.walls.find(w => w.id === o.wall); if (!w) continue; const n = dist(w.a, w.b) || 1, u = { x: (w.b.x - w.a.x) / n, y: (w.b.y - w.a.y) / n }, c = { x: w.a.x + u.x * o.at, y: w.a.y + u.y * o.at }, [a, b] = [1, -1].map(k => faceAt(g, { x: c.x - u.y * k * (w.t / 2 + 8), y: c.y + u.x * k * (w.t / 2 + 8) }))
+    const P = placed(L, o); if (!P) continue; const { w, u, c } = P, [a, b] = bothSides(g, c, u, w.t / 2 + 8)
     if (o.kind === 'window') { for (const f of [a, b]) if (f && wins.has(f)) wins.set(f, wins.get(f)! + 1) } else if (a && b && a !== b) { next.get(a)?.add(b); next.get(b)?.add(a) }
   }
   // Some drawings show no windows at all, so then size alone has to do.
@@ -54,4 +54,4 @@ export function guess(L: Level, g: Graph): Map<string, string> {
   beds.forEach((f, i) => say(f, i || F.some(f => useOf(f.room!) === 'main') ? 'bed' : 'main')); if (blind && !F.some(bath)) for (const f of [...left].filter(f => m2(f) > 2.4 && m2(f) < 6).sort((a, b) => b.area - a.area).slice(0, 2)) say(f, 'bath')
   for (const f of [...left]) say(f, 'store'); return out
 }
-function touches(L: Level, g: Graph, o: Level['openings'][number], f: Face, live: Face) { const w = L.walls.find(w => w.id === o.wall)!, n = dist(w.a, w.b) || 1, u = { x: (w.b.x - w.a.x) / n, y: (w.b.y - w.a.y) / n }, c = { x: w.a.x + u.x * o.at, y: w.a.y + u.y * o.at }, S = [1, -1].map(k => faceAt(g, { x: c.x - u.y * k * (w.t / 2 + 8), y: c.y + u.x * k * (w.t / 2 + 8) })); return S.includes(f) && S.includes(live) }
+function touches(L: Level, g: Graph, o: Level['openings'][number], f: Face, live: Face) { const { w, u, c } = placed(L, o)!, S = bothSides(g, c, u, w.t / 2 + 8); return S.includes(f) && S.includes(live) }

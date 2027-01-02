@@ -1,9 +1,8 @@
-import { rim, type Graph, analyse, clamp, dist, extent, inside, OPENING, overlap, project, uid, type Face, type Item, type Level, type Opening, type OpeningKind, type Pt, type Wall } from './model'
+import { along, asRect, rim, type Graph, analyse, clamp, dist, extent, inside, OPENING, overlap, project, uid, type Face, type Item, type Level, type Opening, type OpeningKind, type Pt, type Wall } from './model'
 import { DEF } from './catalog'
 
 /** Smallest useful width of each kind, in cm. */
 export const LEAST: Record<OpeningKind, number> = { door: 60, sliding: 100, gap: 60, half: 30, window: 40 }
-export const along = (w: Wall, t: number): Pt => { const n = dist(w.a, w.b) || 1; return { x: w.a.x + ((w.b.x - w.a.x) * t) / n, y: w.a.y + ((w.b.y - w.a.y) * t) / n } }
 const find = (L: Level, id: string) => L.walls.find(w => w.id === id)
 
 /** Where other walls meet this one: [from, to, middle] along it. */
@@ -71,7 +70,7 @@ export function untangle(L: Level) {
 /** Furniture standing in front of an opening. */
 export function blockers(L: Level, o: Opening): Item[] {
   const w = find(L, o.wall); if (!w) return []
-  const p = along(w, o.at), rot = (Math.atan2(w.b.y - w.a.y, w.b.x - w.a.x) * 180) / Math.PI, pass = o.kind === 'door' || o.kind === 'gap' || o.kind === 'sliding', R = { ...p, rot, w: Math.max(10, o.w - 12), d: w.t + (pass ? 60 : 24) }
+  const p = along(w, o.at), rot = asRect(w, w.t).rot, pass = o.kind === 'door' || o.kind === 'gap' || o.kind === 'sliding', R = { ...p, rot, w: Math.max(10, o.w - 12), d: w.t + (pass ? 60 : 24) }
   return L.items.filter(i => { const d = DEF[i.kind]; return i.kind !== 'boxup' && !i.make?.cols.some(c => c.cells.some(k => k.is === 'hidden')) && !d.flat && !d.lamp && !['curtain', 'blind', 'chair', 'stool'].includes(i.kind) && i.elev < o.sill + o.h && i.elev + i.h > o.sill + 12 && !(i.elev > 0 && !d.mount) && overlap(i, R) })
 }
 

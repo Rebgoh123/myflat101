@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { ensure, unpackDoc } from './pieces'
 import { dropTour } from './tours'
 import { current, produce, setAutoFreeze } from 'immer'
-import { analyse, clamp, corners, dist, emptyLevel, extent, faceAt, inside, OPENING, overlap, project, roomFloor, syncRooms, uid, type Doc, type Item, type Level, type OpeningKind, type Pt, type Rect , roomPalette } from './model'
+import { along, analyse, asRect, bothSides, clamp, corners, dist, emptyLevel, extent, faceAt, inside, OPENING, overlap, placed, project, roomFloor, syncRooms, uid, unit, type Doc, type Item, type Level, type OpeningKind, type Pt, type Rect , roomPalette } from './model'
 import { isOuter, fit, hack, join, joinAll, merge, settleAll, shape, split, straighten, untangle, widen } from './walls'
 import { STYLES } from './styles'
 import { dressed, hold, recolour, themeOf, type Before, type Theme } from './themes'
@@ -15,11 +15,12 @@ import { cover, hides, looks, shoes, tvWall } from './builtins'
 import { clearSpot, joined as opened } from './furnish'
 import { finish, themed } from './finish'
 import { arrange, remember, startOf, type Plan } from './layouts'
+import { box } from './boxes'
 setAutoFreeze(false)
 /** `at` is where along a wall it was clicked, in cm. */
-export type Sel = { type: 'wall' | 'opening' | 'item' | 'room' | 'underlay'; id: string; at?: number; /** Which face of the wall was clicked, and whether its paint and finishes are open. */ side?: number; design?: boolean; /** Which part of a cabinet front, in cm across and up. */ leaf?: [number, number] } | null
-export type Preview = { wall: string; at: number; w: number; kind: OpeningKind | 'hack' } | null
-export const ADDED: Record<OpeningKind, string> = { door: 'Door', sliding: 'Sliding doors', gap: 'Open doorway', half: 'Half wall', window: 'Window' }
+type Sel = { type: 'wall' | 'opening' | 'item' | 'room' | 'underlay'; id: string; at?: number; /** Which face of the wall was clicked, and whether its paint and finishes are open. */ side?: number; design?: boolean; /** Which part of a cabinet front, in cm across and up. */ leaf?: [number, number] } | null
+type Preview = { wall: string; at: number; w: number; kind: OpeningKind | 'hack' } | null
+const ADDED: Record<OpeningKind, string> = { door: 'Door', sliding: 'Sliding doors', gap: 'Open doorway', half: 'Half wall', window: 'Window' }
 export type Tool = 'select' | 'room' | 'wall' | 'door' | 'window' | 'sliding' | 'gap' | 'half' | 'scale' | 'measure'
 export type View = 'plan' | 'split' | '3d' | 'walk'
 type S = {
@@ -78,15 +79,15 @@ export const useStore = create<S>((set, get) => ({
   },
   unite: id => {
     const { doc, level, edit, say, set: put } = get(); if (!doc) return; const g = analyse(doc.levels[level]), w = doc.levels[level].walls.find(w => w.id === id); if (!w) return
-    const m = { x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 }, n = dist(w.a, w.b) || 1, u = { x: (-(w.b.y - w.a.y) / n) * 6, y: ((w.b.x - w.a.x) / n) * 6 }, R = [1, -1].map(k => faceAt(g, { x: m.x + u.x * k, y: m.y + u.y * k })?.room).filter(r => !!r), keep = R.find(r => r!.type === 'living') ?? R.find(r => !r!.name.endsWith(', second area')) ?? R[0], gone = R.find(r => r !== keep)
+    const R = bothSides(g, along(w, dist(w.a, w.b) / 2), unit(w), 6).map(f => f?.room).filter(r => !!r), keep = R.find(r => r!.type === 'living') ?? R.find(r => !r!.name.endsWith(', second area')) ?? R[0], gone = R.find(r => r !== keep)
     edit(l => { merge(l, id); if (keep && gone) { l.rooms = l.rooms.filter(r => r.id !== gone.id); if (keep.name === 'Living' && gone.name === 'Dining') l.rooms.find(r => r.id === keep.id)!.name = 'Living and dining' } }, { sync: true }); put({ sel: null, focus: null }); say('One room again.', true)
   },
   /** Custom carpentry over a door or opening, floor to ceiling, fitted between whatever is on either side. */
   boxUp: id => {
-    const { doc, level, edit, say } = get(); if (!doc) return; const L = doc.levels[level], o = L.openings.find(o => o.id === id), w = o && L.walls.find(w => w.id === o.wall); if (!o || !w) return
-    const g = analyse(L), n = dist(w.a, w.b) || 1, u = { x: (w.b.x - w.a.x) / n, y: (w.b.y - w.a.y) / n }, p = { x: w.a.x + u.x * o.at, y: w.a.y + u.y * o.at }, had = L.items.find(i => i.kind === 'boxup' && dist(i, p) < w.t / 2 + i.d / 2 + 12); if (had) { set({ sel: { type: 'item', id: had.id } }); return }
-    const S = [1, -1].map(k => { const v = { x: -u.y * k, y: u.x * k }; return { v, f: faceAt(g, { x: p.x + v.x * (w.t / 2 + 8), y: p.y + v.y * (w.t / 2 + 8) }) } }).filter(q => q.f).sort((a, b) => b.f!.area - a.f!.area)[0]; if (!S) { say('There is no room in front of this to build in.'); return }
-    const real = g.edges.filter(e => !e.wall.open && e.wall.id !== w.id), hits = (r: Rect) => corners(r, -1).some(c => !inside(c, S.f!.poly)) || real.some(e => overlap(r, { x: (e.a.x + e.b.x) / 2, y: (e.a.y + e.b.y) / 2, w: dist(e.a, e.b), d: e.wall.t, rot: (Math.atan2(e.b.y - e.a.y, e.b.x - e.a.x) * 180) / Math.PI }))
+    const { doc, level, edit, say } = get(); if (!doc) return; const L = doc.levels[level], o = L.openings.find(o => o.id === id), P = o && placed(L, o); if (!o || !P) return
+    const g = analyse(L), { w, u, c: p } = P, had = L.items.find(i => i.kind === 'boxup' && dist(i, p) < w.t / 2 + i.d / 2 + 12); if (had) { set({ sel: { type: 'item', id: had.id } }); return }
+    const S = bothSides(g, p, u, w.t / 2 + 8).map((f, i) => ({ f, v: { x: i ? u.y : -u.y, y: i ? -u.x : u.x } })).filter(q => q.f).sort((a, b) => b.f!.area - a.f!.area)[0]; if (!S) { say('There is no room in front of this to build in.'); return }
+    const real = g.edges.filter(e => !e.wall.open && e.wall.id !== w.id), hits = (r: Rect) => corners(r, -1).some(c => !inside(c, S.f!.poly)) || real.some(e => overlap(r, asRect(e, e.wall.t)))
     const rot = (Math.round((Math.atan2(-S.v.x, S.v.y) * 180) / Math.PI) + 360) % 360, at = (a: number, b: number, d: number): Rect => { const m = (b - a) / 2; return { x: p.x + u.x * m + S.v.x * (w.t / 2 + d / 2 + .3), y: p.y + u.y * m + S.v.y * (w.t / 2 + d / 2 + .3), w: a + b, d, rot } }
     // As deep as useful storage if there is space, otherwise a slim panel. Each side reaches past the frame as far as it can.
     let best: Rect | null = null; for (const d of [40, 25, 10]) { const h = o.w / 2; if (hits(at(h, h, d))) continue; let a = h, b = h; for (let k = 0; k < 10; k++) { if (!hits(at(a + 2, b, d))) a += 2; if (!hits(at(a, b + 2, d))) b += 2 } best = at(a, b, d); break }
@@ -158,8 +159,7 @@ let joined = false
 export function oneStep(h: { past: Doc[] | null }, f: () => void) { joined = !!h.past && useStore.getState().past === h.past; try { f() } finally { joined = false } h.past = useStore.getState().past }
 
 // ---------- storage: everything stays in this browser
-const db = () => new Promise<IDBDatabase>((ok, no) => { const r = indexedDB.open('myflat101', 1); r.onupgradeneeded = () => r.result.createObjectStore('docs', { keyPath: 'id' }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) })
-const run = async <T>(m: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>) => { const d = await db(); try { return await new Promise<T>((ok, no) => { const t = d.transaction('docs', m), r = f(t.objectStore('docs')); t.oncomplete = () => ok(r.result); t.onabort = t.onerror = () => no(t.error ?? r.error) }) } finally { d.close() } }
+const run = box('myflat101', 'docs')
 /** A stored home that cannot be opened. It is still shown, so its file can be saved. */
 export type Broken = { id: string; name: string; raw: string }
 /** Every stored home, as it is after any saving that is still going on. */

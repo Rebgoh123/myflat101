@@ -1,11 +1,10 @@
-import { analyse, clamp, dist, faceAt, project, uid, type Graph, type Level, type Opening, type Pt, type Wall } from './model'
+import { analyse, clamp, dist, faceAt, project, uid, unit, type Graph, type Level, type Opening, type Pt, type Wall } from './model'
 import { fit } from './walls'
 
 /** Moving, stretching and straightening one wall. Everything works from a picture of the walls taken before the change. */
 export type Shot = { walls: Wall[]; openings: Opening[] }
 const copy = <T,>(v: T): T => JSON.parse(JSON.stringify(v))
 export const shotOf = (L: Level): Shot => copy({ walls: L.walls, openings: L.openings })
-const unit = (w: Wall) => { const n = dist(w.a, w.b) || 1; return { x: (w.b.x - w.a.x) / n, y: (w.b.y - w.a.y) / n } }
 export const normal = (w: Wall): Pt => { const u = unit(w); return { x: -u.y, y: u.x } }
 const same = (v: Wall, w: Wall) => { const p = unit(v), q = unit(w); return Math.abs(p.x * q.y - p.y * q.x) < .03 }
 const holds = (S: Shot, p: Pt, but: string[]) => S.walls.some(w => !w.open && !but.includes(w.id) && project(p, w.a, w.b).d < 3)

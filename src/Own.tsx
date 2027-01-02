@@ -7,7 +7,7 @@ import { Step } from './App'
 
 const hex = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0')
 /** Understands #C8B79F, C8B79F, #CBA, "200, 183, 159" and a Nippon paint code. */
-export function readColour(t: string): string | null {
+function readColour(t: string): string | null {
   const s = t.trim().toLowerCase(), six = /^#?([0-9a-f]{6})$/.exec(s), three = /^#?([0-9a-f]{3})$/.exec(s), rgb = /^(?:rgb\()?\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})\s*\)?$/.exec(s)
   if (six) return '#' + six[1]; if (rgb && rgb.slice(1).every(v => +v < 256)) return '#' + rgb.slice(1).map(v => hex(+v)).join('')
   const code = s.replace(/[\s-]/g, ''), p = /\d/.test(code) ? PAINTS.find(p => p[1].toLowerCase().replace(/[\s-]/g, '') === code) : undefined; if (p) return p[2]

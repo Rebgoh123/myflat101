@@ -5,6 +5,7 @@ import { assetUrl } from './files'
 import living from './assets/tex/tour_living.webp?url'
 import { useStore } from './store'
 import { change, check, FINISHES, HOSTED, installed, kindOf, removePiece, setupFile, useMaker, type Piece } from './pieces'
+import { saveFile } from './help'
 
 const LINE = 'bash ~/Downloads/myflat101-3d-setup.sh'
 /** Chrome and Edge ask first and then allow it. */
@@ -26,7 +27,7 @@ const Needs = () => <div className="needs"><h3>What you need</h3><ul>
   <li><I.Clock size={18} /><div><b>Some time</b><small>Each picture can take several minutes.</small></div></li></ul></div>
 /** Step by step: install Blender, switch the photo tool on, connect it, make a tour. */
 export function Setup({ here }: { here?: boolean }) {
-  const [copied, setCopied] = useState(false), [asking, setAsking] = useState(false), [failed, setFailed] = useState(false), known = installed(), link = useMaker(m => m.link), save = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(setupFile()); a.download = 'myflat101-3d-setup.sh'; a.click() }
+  const [copied, setCopied] = useState(false), [asking, setAsking] = useState(false), [failed, setFailed] = useState(false), known = installed(), link = useMaker(m => m.link), save = () => saveFile('myflat101-3d-setup.sh', setupFile())
   useEffect(() => { const t = setInterval(() => { check() }, 3000); return () => clearInterval(t) }, [])
   const connect = async () => { setFailed(false); setAsking(true); const ok = await check(true); setAsking(false); setFailed(!ok) }
   const intro = <><div className={here ? 'need2' : 'need1'}><figure className="mk-demo"><Look360 url={assetUrl(living)} /><figcaption><I.Move3d size={16} />Drag to look around. This is what Blender makes from a home designed here.</figcaption></figure><Needs /></div>

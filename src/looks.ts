@@ -3,11 +3,12 @@ import { DEF } from './catalog'
 import type { Item } from './model'
 import { MINE, pieces, kindOf } from './pieces'
 import shops from './shops.json'
+import { box } from './boxes'
 
 /** The furniture library: ready-made looks for the pieces Myflat101 draws, and looks people save themselves. Nothing is downloaded. */
 export type Like = Partial<Pick<Item, 'w' | 'd' | 'h' | 'elev' | 'color' | 'color2' | 'color3' | 'fabric' | 'fleck' | 'front' | 'grain' | 'bay' | 'opens' | 'bayW' | 'doors' | 'vanity' | 'floor' | 'make' | 'side' | 'corner' | 'end' | 'curve' | 'bend' | 'slab' | 'slabc'>>
 export type Look = { id: string; name: string; room: string; kind: string; like: Like; saved?: number; /** A real product: whose it is, its price when it was looked up, and its page. */ shop?: string; price?: string; url?: string; /** The person's own catalogue it belongs to. */ set?: string; material?: string }
-export type Set1 = { id: string; name: string; made: number; looks: Look[] }
+type Set1 = { id: string; name: string; made: number; looks: Look[] }
 export const SAVED = 'Saved by me'
 export const ROOMS = ['Living', 'Dining', 'Bedroom', 'Kitchen', 'Bathroom', 'Work', 'Lighting', 'Decor']
 const c = (color: string, color2?: string, color3?: string): Like => ({ color, ...(color2 ? { color2 } : {}), ...(color3 ? { color3 } : {}) })
@@ -41,16 +42,14 @@ export const READY: Look[] = R.flatMap(([room, L]) => L.map(([name, kind, like],
 export const own = (): Look[] => pieces().map(p => ({ id: kindOf(p), name: p.name, room: MINE, kind: kindOf(p), like: {} }))
 
 // ---------- looks people save, kept in this browser and used in every project
-const db = () => new Promise<IDBDatabase>((ok, no) => { const r = indexedDB.open('myflat101-library', 1); r.onupgradeneeded = () => r.result.createObjectStore('looks', { keyPath: 'id' }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) })
-const run = async <T>(m: IDBTransactionMode, g: (s: IDBObjectStore) => IDBRequest<T>) => { const d = await db(); try { return await new Promise<T>((ok, no) => { const r = g(d.transaction('looks', m).objectStore('looks')); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) }) } finally { d.close() } }
+const run = box('myflat101-library', 'looks')
 export const useLibrary = create<{ open: boolean; saved: Look[]; shop: Look[]; sets: Set1[] }>(() => ({ open: false, saved: [], shop: [], sets: [] }))
 /** Shop pieces travel inside a project file. Anything that does not look right is left out. */
 export const shopLooks = (l: unknown) => (Array.isArray(l) ? l : []).filter((q): q is Look => q && typeof q.id === 'string' && typeof q.name === 'string' && typeof q.shop === 'string' && !!DEF[q.kind] && typeof q.like === 'object' && (!q.url || /^https:\/\//.test(q.url)))
 /** Example catalogues that come with the app: names, sizes, prices and links, with none of the shops' own pictures. */
 export const SHOPS = shopLooks(shops)
 // ---------- catalogues people add, kept in a store of their own so removing one never touches saved pieces
-const sdb = () => new Promise<IDBDatabase>((ok, no) => { const r = indexedDB.open('myflat101-catalogues', 1); r.onupgradeneeded = () => r.result.createObjectStore('sets', { keyPath: 'id' }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) })
-const srun = async <T>(m: IDBTransactionMode, g: (s: IDBObjectStore) => IDBRequest<T>) => { const d = await sdb(); try { return await new Promise<T>((ok, no) => { const r = g(d.transaction('sets', m).objectStore('sets')); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) }) } finally { d.close() } }
+const srun = box('myflat101-catalogues', 'sets')
 export const loadSets = () => srun<Set1[]>('readonly', s => s.getAll()).then(l => useLibrary.setState({ sets: l.map(q => ({ ...q, looks: shopLooks(q.looks) })).sort((a, b) => b.made - a.made) })).catch(() => {})
 export async function saveSet(q: Set1) { await srun('readwrite', s => s.put(q)); useLibrary.setState(s => ({ sets: [q, ...s.sets.filter(k => k.id !== q.id)] })) }
 export async function dropSet(id: string) { await srun('readwrite', s => s.delete(id)); useLibrary.setState(s => ({ sets: s.sets.filter(k => k.id !== id) })) }

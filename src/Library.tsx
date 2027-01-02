@@ -10,6 +10,7 @@ import { dropLook, dropSet, nameLook, own, READY, ROOMS, SAVED, shopLooks, SHOPS
 import { MINE } from './pieces'
 import { added } from './flow'
 import { useStore } from './store'
+import { nap, saveFile } from './help'
 
 const pics = few<string>(400)
 /** Ready-made furniture to pick from, with a proper picture of each. */
@@ -23,14 +24,14 @@ function Shelves({ saved, shop, close, start, grow }: { saved: Look[]; shop: Loo
   const pal = useStore(s => s.doc!.style), mine = own(), rooms = ['All', ...(mine.length ? [MINE] : []), ...(saved.length ? [SAVED] : []), ...new Set(shop.map(l => l.shop!)), ...ROOMS], [room, setRoom] = useState(start), [q, setQ] = useState(''), [, tick] = useState(0), [ask, setAsk] = useState(''), [edit, setEdit] = useState(''), grid = useRef<HTMLDivElement>(null)
   const at = rooms.includes(room) ? room : 'All', all = [...mine, ...saved, ...shop, ...READY].filter(l => DEF[l.kind] && !DEF[l.kind].missing), list = all.filter(l => q ? (l.name + ' ' + (l.shop ?? '') + ' ' + l.room + ' ' + DEF[l.kind].name).toLowerCase().includes(q.trim().toLowerCase()) : at === 'All' || l.room === at || l.shop === at)
   const set = useLibrary(s => s.sets).find(s => s.name === at), [gone, setGone] = useState(false); useEffect(() => setGone(false), [at])
-  const share = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([toFile(set!.name, set!.looks)], { type: 'application/json' })); a.download = `${set!.name.replace(/[^\p{L}\p{N} _-]+/gu, '').trim() || 'My'} catalogue.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000) }
+  const share = () => saveFile(`${set!.name.replace(/[^\p{L}\p{N} _-]+/gu, '').trim() || 'My'} catalogue.json`, new Blob([toFile(set!.name, set!.looks)], { type: 'application/json' }))
   const key = (l: Look) => pal.id + JSON.stringify(pal) + l.kind + JSON.stringify(l.like) + (DEF[l.kind].finish ?? '') + (DEF[l.kind].finish2 ?? '') + (DEF[l.kind].turn ?? '')
   // Pictures are drawn only for what is on screen, one at a time, and kept.
   useEffect(() => {
     let off = false, going = false; const want = new Set<string>(), io = new IntersectionObserver(es => { for (const e of es) { const k = (e.target as HTMLElement).dataset.look!; e.isIntersecting ? want.add(k) : want.delete(k) } run() }, { root: grid.current, rootMargin: '160px' }); grid.current!.querySelectorAll('[data-look]').forEach(b => io.observe(b))
     const run = async () => { if (going) return; going = true; try { for (;;) {
       const l = all.find(l => want.has(l.id) && !pics.has(key(l))); if (!l || off) break; const [{ thumbnail, loadSky }, { loadModel, SIM }, { texturesReady }] = await Promise.all([import('./engine'), import('./furniture'), import('./materials')]), md = DEF[l.kind].model ?? SIM[l.kind]; if (md) try { await loadModel(md); if (DEF[l.kind].model && SIM[l.kind]) await loadModel(SIM[l.kind]) } catch { pics.set(key(l), 'none'); tick(n => n + 1); continue }
-      const sky = engineRef.current?.env ?? await loadSky(), it = { id: 't', x: 0, y: 0, rot: 0, elev: 0, kind: l.kind, ...l.like, ...sized(l) }; thumbnail(it, pal, sky, 330, 250); await texturesReady(); if (off) break; pics.set(key(l), thumbnail(it, pal, sky, 330, 250)); tick(n => n + 1); await new Promise(r => setTimeout(r, 16)) } } catch (e) { console.error(e) } finally { going = false } }
+      const sky = engineRef.current?.env ?? await loadSky(), it = { id: 't', x: 0, y: 0, rot: 0, elev: 0, kind: l.kind, ...l.like, ...sized(l) }; thumbnail(it, pal, sky, 330, 250); await texturesReady(); if (off) break; pics.set(key(l), thumbnail(it, pal, sky, 330, 250)); tick(n => n + 1); await nap(16) } } catch (e) { console.error(e) } finally { going = false } }
     return () => { off = true; io.disconnect() }
   }, [list.map(l => l.id).join(), pal])
   const add = (l: Look) => { const ok = useStore.getState().addItem(l.kind, undefined, l.like); close(); added(l.name, ok) }
