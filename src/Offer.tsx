@@ -4,7 +4,7 @@ import * as I from 'lucide-react'
 import offer from './offer.json'
 /** Shown only on the site itself, once there is somewhere to send a request to. Other people's copies ask nobody anything. */
 export const OFFER = !!import.meta.env?.DEV || !!offer.send && location.hostname === offer.site
-export const useAsk = create<{ open: '' | 'ask' | 'see'; about: '' | 'tour' | 'other'; /** The example was opened from the form, so closing it goes back there. */ back: boolean }>(() => ({ open: '', about: '', back: false }))
+export const useAsk = create<{ open: '' | 'ask' | 'see'; about: '' | 'tour' | 'other'; /** Which finished home is being looked at. */ home: 'wabi' | 'mid'; /** The example was opened from the form, so closing it goes back there. */ back: boolean }>(() => ({ open: '', about: '', home: 'wabi', back: false }))
 const Ask = lazy(() => import('./Ask').then(m => ({ default: m.Ask }))), See = lazy(() => import('./Ask').then(m => ({ default: m.See })))
 /** A realistic 360° tour, made by a person and asked for with a short form. */
 export function Offer() {

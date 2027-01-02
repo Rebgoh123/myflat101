@@ -7,7 +7,7 @@ import { nap } from './help'
 
 /** A walk through the finished home: one 360 picture for each standing spot, joined at the doorways. */
 export type Spot = { id: string; room: string; name: string; x: number; y: number; yaw: number }
-type Way = { a: string; b: string; /** Where one steps through, in cm. */ at: Pt }
+type Way = { a: string; b: string; /** Where one steps through, in cm. */ at: Pt; /** Where the arrow lies, seen from a and seen from b, when the next spot itself is hidden behind something. */ ends?: [Pt, Pt] }
 export type Route = { spots: Spot[]; ways: Way[]; map: { name: string; poly: Pt[] }[] }
 export type Link = { to: string; x: number; y: number }
 export type Tour = { doc: string; /** What the home looked like, to notice later changes. */ sig: string; light: string; grade: string; made: number; route: Route; pics: Record<string, Blob> }
@@ -57,7 +57,7 @@ export function plotRoute(e: Engine): Route {
 /** The spots one can step to from here. Spots without a picture are passed straight through. */
 function linksFrom(r: Route, id: string, have: (id: string) => boolean): Link[] {
   const out: Link[] = [], seen = new Set([id]), q: { id: string; at?: Pt }[] = [{ id }]
-  while (q.length) { const c = q.shift()!; for (const w of r.ways) { const n = w.a === c.id ? w.b : w.b === c.id ? w.a : ''; if (!n || seen.has(n)) continue; seen.add(n); const s = r.spots.find(s => s.id === n)!, here = r.spots.find(s => s.id === id)!, at = c.at ?? (s.room === here.room ? s : w.at); if (have(n)) out.push({ to: n, x: at.x, y: at.y }); else q.push({ id: n, at }) } }
+  while (q.length) { const c = q.shift()!; for (const w of r.ways) { const n = w.a === c.id ? w.b : w.b === c.id ? w.a : ''; if (!n || seen.has(n)) continue; seen.add(n); const s = r.spots.find(s => s.id === n)!, here = r.spots.find(s => s.id === id)!, at = c.at ?? w.ends?.[w.a === c.id ? 0 : 1] ?? (s.room === here.room ? s : w.at); if (have(n)) out.push({ to: n, x: at.x, y: at.y }); else q.push({ id: n, at }) } }
   return out
 }
 export const signature = (d: { levels: unknown[]; style: unknown }, level: number) => { const l = d.levels[level] as Record<string, unknown>, s = JSON.stringify([l.walls, l.openings, l.items, l.faces, (l.rooms as object[]), d.style]); let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0; return h.toString(36) + s.length }

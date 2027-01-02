@@ -13,18 +13,21 @@ let draft = { name: '', email: '', note: '' }
 const SHOWN = import.meta.glob('./assets/shown/*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>
 const shot = (id: string) => assetUrl(SHOWN[`./assets/shown/${id}.webp`])
 const ROOMS = [['living', 'Living and dining'], ['kitchen', 'Kitchen'], ['bedroom', 'Main bedroom'], ['toilet', 'Main toilet'], ['plan', '2D plan']] as const
+/** The finished homes there are to look at. */
+const HOMES = [['wabi', 'Wabi-sabi', 'A typical 4-room HDB flat in a modern wabi-sabi style.'], ['mid', 'Mid-century', 'A 4-room HDB flat in a modern mid-century style.']] as const
+const Homes = () => { const now = useAsk(s => s.home); return <div className="homes" role="group" aria-label="Which finished home?">{HOMES.map(([k, n]) => <button key={k} type="button" aria-pressed={k === now} onClick={() => useAsk.setState({ home: k })}>{n}</button>)}</div> }
 /** A finished home, shown first and large, so people know what they would be paying for. */
 function Example({ walk }: { walk: () => void }) {
-  const [n, setN] = useState(0), [id, name] = ROOMS[n]
-  return <section className="eg"><div className="eg-big"><img src={shot(id)} width={1080} height={720} alt={`${name} of a finished home`} /><button type="button" onClick={walk}><I.Rotate3d size={20} />Walk through this home</button></div>
-    <div className="eg-strip" role="group" aria-label="Pictures of the finished home">{ROOMS.map(([k, t], i) => <button key={k} type="button" aria-pressed={i === n} onClick={() => setN(i)}><img src={shot(k + '_s')} alt="" /><span>{t}</span></button>)}</div>
+  const [n, setN] = useState(0), [id, name] = ROOMS[n], home = useAsk(s => s.home), of = (k: string) => shot((home === 'mid' ? 'mid_' : '') + k)
+  return <section className="eg"><Homes /><div className="eg-big"><img src={of(id)} width={1080} height={720} alt={`${name} of a finished home`} /><button type="button" onClick={walk}><I.Rotate3d size={20} />Walk through this home</button></div>
+    <div className="eg-strip" role="group" aria-label="Pictures of the finished home">{ROOMS.map(([k, t], i) => <button key={k} type="button" aria-pressed={i === n} onClick={() => setN(i)}><img src={of(k + '_s')} alt="" /><span>{t}</span></button>)}</div>
     <p><b>{offer.price}</b><span>for an HDB flat</span></p><ul><li><I.Check size={17} />A 360° tour of every room, in your own design</li><li><I.Check size={17} />A 2D floor plan with the furniture in</li><li><I.Check size={17} />{offer.changes} rounds of changes</li></ul></section>
 }
 /** One finished home to walk through. Its pictures are fetched only when it is looked at. */
 export function See() {
-  const at = useRef<HTMLDivElement>(null)
-  useEffect(() => { let off = () => {}, dead = false; import('./finished').then(m => { if (!dead) off = m.finished(at.current!) }); return () => { dead = true; off() } }, [])
-  return <Modal title="Walk through a finished home" close={() => useAsk.getState().back ? useAsk.setState({ open: 'ask', about: 'tour', back: false }) : close()} wide><div className="shot"><div ref={at} className="look" /></div><div className="row end ask-end"><small>A typical 4-room HDB flat in a modern wabi-sabi style. Tap an arrow on the floor to step into the next room.</small>{OFFER && <button className="primary" onClick={() => useAsk.setState({ open: 'ask', about: 'tour' })}>Get one of my home</button>}</div></Modal>
+  const at = useRef<HTMLDivElement>(null), home = useAsk(s => s.home)
+  useEffect(() => { let off = () => {}, dead = false; import('./finished').then(m => { if (!dead) off = m.finished(at.current!, home) }); return () => { dead = true; off() } }, [home])
+  return <Modal title="Walk through a finished home" close={() => useAsk.getState().back ? useAsk.setState({ open: 'ask', about: 'tour', back: false }) : close()} wide><Homes /><div className="shot"><div ref={at} className="look" /></div><div className="row end ask-end"><small>{HOMES.find(h => h[0] === home)![2]} Tap an arrow on the floor to step into the next room.</small>{OFFER && <button className="primary" onClick={() => useAsk.setState({ open: 'ask', about: 'tour' })}>Get one of my home</button>}</div></Modal>
 }
 /** What is on screen already, when that is the home in 3D. Nothing is loaded or walked through for it, so the form opens at once. */
 async function onScreen(): Promise<Pic[]> {
