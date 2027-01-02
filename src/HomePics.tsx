@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
-import * as I from 'lucide-react'
+import { useRef, useState } from 'react'
 import { assetUrl } from './files'
-import { useAsk } from './Offer'
-import room from './assets/shown/front.webp?url'
-import still from './assets/tex/home_room.webp?url'
-import hotel from './assets/tex/theme_hotel.webp?url'
-import japandi from './assets/tex/theme_japandi.webp?url'
-import mid from './assets/tex/theme_mid.webp?url'
-import scandi from './assets/tex/theme_scandi.webp?url'
-import minimal from './assets/tex/theme_minimal.webp?url'
+import lookJapandi from './assets/shown/look_japandi.webp?url'
+import lookMid from './assets/shown/look_mid.webp?url'
+import lookMinimal from './assets/shown/look_minimal.webp?url'
+import lookWabi from './assets/shown/look_wabi.webp?url'
+import lookHotel from './assets/shown/look_hotel.webp?url'
+import japandi from './assets/shown/look_japandi_s.webp?url'
+import mid from './assets/shown/look_mid_s.webp?url'
+import minimal from './assets/shown/look_minimal_s.webp?url'
+import wabi from './assets/shown/look_wabi_s.webp?url'
+import walk from './assets/shown/look_walk.webp?url'
 import flat from './assets/tex/home_flat.webp?url'
 
 /** Pictures for the first page, of a made-up flat. The drawing below is the plan of the one in the photograph. */
@@ -20,15 +21,15 @@ export const UploadPic = () => <span className="waypic" aria-hidden>
     <path d="M75 0H355M475 0H645M780 0H910M490 700H630" stroke="#fff" strokeWidth="6" /><path d="M0 -62H1000M0 -78V-46M430 -78V-46M690 -78V-46M1000 -78V-46" strokeWidth="5" />
     <g stroke="none" fontSize="42" textAnchor="middle">{([[215, 330, 'LIVING'], [560, 200, 'BED'], [845, 200, 'BED'], [555, 600, 'KITCHEN'], [760, 620, 'WC'], [920, 620, 'WC']] as const).map(([x, y, t], i) => <text key={i} x={x} y={y}>{t}</text>)}</g></svg>
 </span>
-/** Which way the picture faces at first: the sofa and the window. */
-const LOOK = .8
-/** A finished room to look around in by dragging. It stays still until somebody does. A still picture stands in until it is ready, and stays where the browser cannot draw it. */
+/** One room in several themes. Each is a photo taken in the app itself, so it shows what anybody can make here for free. */
+const LOOKS = [['Japandi', lookJapandi], ['Mid-century', lookMid], ['Minimalist', lookMinimal], ['Wabi-sabi', lookWabi], ['Hotel', lookHotel]] as const
 export function Room() {
-  const at = useRef<HTMLCanvasElement>(null), [on, setOn] = useState(false)
-  useEffect(() => { let off = () => {}, dead = false; const c = at.current!, i = new Image(); i.src = assetUrl(room)
-    Promise.all([import('./blender'), i.decode()]).then(([m]) => { if (dead) return; off = m.lookAround(c, i, m.FRAG, { x: LOOK, draw: () => {} }); c.onwheel = null /* the wheel scrolls the page here */; setOn(true) }).catch(e => console.warn('The sample room stays a still picture', e)); return () => { dead = true; off() } }, [])
-  return <div className={'room360' + (on ? ' on' : '')}><img src={assetUrl(still)} alt="A finished living room with a tan leather sofa, a round table and a window onto trees" /><canvas ref={at} tabIndex={on ? 0 : -1} aria-label="Finished living room in 360 degrees. Drag or use the arrow keys to look around." />{on && <span aria-hidden>Drag to look around</span>}<div className="room-go"><button onClick={() => useAsk.setState({ open: 'see', home: 'wabi', back: false })}><I.Footprints size={17} />Walk through this home</button><button aria-label="Walk through a mid-century home" onClick={() => useAsk.setState({ open: 'see', home: 'mid', back: false })}>Mid-century</button></div></div>
+  const [n, setN] = useState(0), [name, src] = LOOKS[n], turn = useRef(0)
+  // The picture changes once the next one is ready, so the room never blinks empty.
+  const pick = (i: number) => { const t = ++turn.current, p = new Image(); p.src = assetUrl(LOOKS[i][1]); p.decode().catch(() => {}).then(() => { if (t === turn.current) setN(i) }) }
+  return <div className="sameroom"><img src={assetUrl(src)} width={1440} height={960} alt={`A living and dining room in the ${name} theme, made in Myflat101`} fetchPriority="high" />
+    <div><b>Same room, pick a theme</b><div role="group" aria-label="Theme">{LOOKS.map(([t], i) => <button key={t} aria-pressed={i === n} onClick={() => pick(i)}>{t}</button>)}</div></div></div>
 }
-export const ThemePics = () => <span className="waypic four" aria-hidden>{[minimal, japandi, mid, hotel].map(u => <img key={u} src={assetUrl(u)} alt="" loading="lazy" />)}</span>
+export const ThemePics = () => <span className="waypic four" aria-hidden>{[japandi, mid, minimal, wabi].map(u => <img key={u} src={assetUrl(u)} alt="" loading="lazy" />)}</span>
 /** Made in the app itself, so it promises no more than the free walk shows. */
-export const WalkPic = () => <span className="waypic full" aria-hidden><img src={assetUrl(scandi)} alt="" loading="lazy" /></span>
+export const WalkPic = () => <span className="waypic full" aria-hidden><img src={assetUrl(walk)} alt="" loading="lazy" /></span>

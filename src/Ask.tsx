@@ -25,9 +25,9 @@ function Example({ walk }: { walk: () => void }) {
 }
 /** One finished home to walk through. Its pictures are fetched only when it is looked at. */
 export function See() {
-  const at = useRef<HTMLDivElement>(null), home = useAsk(s => s.home)
+  const at = useRef<HTMLDivElement>(null), home = useAsk(s => s.home), doc = useStore(s => !!s.doc)
   useEffect(() => { let off = () => {}, dead = false; import('./finished').then(m => { if (!dead) off = m.finished(at.current!, home) }); return () => { dead = true; off() } }, [home])
-  return <Modal title="Walk through a finished home" close={() => useAsk.getState().back ? useAsk.setState({ open: 'ask', about: 'tour', back: false }) : close()} wide><Homes /><div className="shot"><div ref={at} className="look" /></div><div className="row end ask-end"><small>{HOMES.find(h => h[0] === home)![2]} Tap an arrow on the floor to step into the next room.</small>{OFFER && <button className="primary" onClick={() => useAsk.setState({ open: 'ask', about: 'tour' })}>Get one of my home</button>}</div></Modal>
+  return <Modal title="Walk through a finished home" close={() => useAsk.getState().back ? useAsk.setState({ open: 'ask', about: 'tour', back: false }) : close()} wide><Homes /><div className="shot"><div ref={at} className="look" /></div><div className="row end ask-end"><small>{HOMES.find(h => h[0] === home)![2]} Tap an arrow on the floor to step into the next room.</small>{OFFER && doc && <button onClick={() => useAsk.setState({ open: 'ask', about: 'tour' })}>Ask about one of my home</button>}</div></Modal>
 }
 /** What is on screen already, when that is the home in 3D. Nothing is loaded or walked through for it, so the form opens at once. */
 async function onScreen(): Promise<Pic[]> {
