@@ -5,7 +5,7 @@ import * as I from 'lucide-react'
 import { along, analyse, roomPalette, dist, faceAt, overlap, uid, clamp, isWet, lowered, metres, roomFloor, type Ceiling, type Graph, type Item, type Level, type Palette, type Room, type RoomType } from './model'
 import { DEF, nameOf } from './catalog'
 import { useMaker } from './pieces'
-import { OFFER, useAsk } from './Offer'
+import { TourCard } from './Offer'
 import { Around, showAround } from './Guided'
 import { back, customise, go, home, useFlow, type Gap, type At, type Build, type Curve } from './flow'
 import { arcs, STARTS, type Make } from './make'
@@ -23,7 +23,6 @@ import { before, chosen, mixed, THEMES, themeOf } from './themes'
 import { looks } from './builtins'
 import { onWalls, samePlan, startOf, walkIn, type Layout } from './layouts'
 import { planLayouts } from './planner'
-import card from './assets/tex/tour_card.webp?url'
 import { Symbol } from './Plan'
 import { Fit } from './Fit'
 import { useStore } from './store'
@@ -185,7 +184,7 @@ export function Steps({ graph, photo }: { graph: Graph; photo: (room: string | n
       if (f.more) return <><Head t="What do you want to change?" /><Around /><p className="note">In the order a real renovation is done. Skip what you don’t need.</p><div className="dos order">{HOME.map(([k, n, t]) => <button key={k} className="do" onClick={() => k === 'photo' ? photo(s.focus, false) : go(k, k === 'paint' ? { room: null } : {})}><svg viewBox="0 0 32 32" aria-hidden><path d={ICON[k]} /></svg><span><b>{n}</b><small>{t}</small></span></button>)}</div><p className="note">Or click anything in your home to change it.</p><button className="link more" onClick={() => go('more')}>More tools<I.ChevronRight size={16} /></button></>
       const bare = !L.items.some(i => !i.lock), fits = <Do i={<I.Ruler />} n="Will it fit?" t="Try furniture you want to buy, by its size" on={() => go('fit')} />
       if (bare) return <><Head t="Start with a layout" sub="Pick a layout and a theme, and see your home furnished. You can change every piece after." /><button className="primary wide" onClick={() => suggest(graph)}><I.WandSparkles size={17} />Suggest a layout</button><div className="dos">{fits}</div></>
-      return <><Head t="Your home so far" sub="The layout and theme are only a start. Build your own cabinets, and move or add furniture." /><Around /><button className="primary wide" onClick={() => { customise(true); home() }}><I.Hammer size={17} />Make it yours</button><div className="dos"><Do i={<I.Footprints />} n="Walk inside" t="Look around room by room" on={() => set({ view: 'walk', sel: null })} /><Do i={<I.Camera />} n="Take a photo" t="See it like the real thing" on={() => photo(null, false)} />{fits}</div>{OFFER && <button className="tourcard" onClick={() => useAsk.setState({ open: 'ask', about: 'tour' })}><img src={assetUrl(card)} alt="" /><span><b>Want it even more realistic?</b><small>Optional and paid: I make a 360° tour of it for you</small></span></button>}</> }
+      return <><Head t="Your home so far" sub="The layout and theme are only a start. Build your own cabinets, and move or add furniture." /><Around /><button className="primary wide" onClick={() => { customise(true); home() }}><I.Hammer size={17} />Make it yours</button><TourCard /><div className="dos"><Do i={<I.Footprints />} n="Walk inside" t="Look around room by room" on={() => set({ view: 'walk', sel: null })} /><Do i={<I.Camera />} n="Take a photo" t="See it like the real thing" on={() => photo(null, false)} />{fits}</div></> }
     case 'theme': return <Themes key={room?.id ?? 'home'} graph={graph} room={room ?? null} sub={room ? `See ${room.name} change as you click.` : 'A starting look. You can change every piece and colour after.'} />
     case 'more': return <><Head t="More tools" /><div className="roomlinks">{L.items.some(i => !i.lock) && <button className="wide" onClick={showAround}>Show me how, step by step</button>}<button className="wide" onClick={() => suggest(graph)}>Suggest furniture for every room</button>{L.items.some(i => !i.lock) && <button className="wide" onClick={() => { edit(l => { l.items = l.items.filter(i => i.lock) }); home(); s.say('Every room is empty now.', true) }}>Empty every room</button>}<button className="wide" onClick={() => set({ panel: 'style' })}>Ready-made looks</button><button className="wide" onClick={() => set({ panel: 'rooms' })}>Rooms and names</button><button className="wide" onClick={() => set({ panel: 'plan', view: 'plan' })}>Draw walls, or change the floor plan</button><button className="wide" onClick={() => buildOwn()}>Design a piece from scratch</button><button className="wide" onClick={() => useMaker.setState({ open: true })}>Set up realistic 360° tours</button></div></>
     case 'wall': return <><Head t="Click a wall" sub="Green walls can be hacked. The others are outside walls or hold up the building, so they stay." /><div className="tipbox"><I.MousePointerClick size={22} /><p>To change a door or window that is already there, click it.</p></div><button className="wide" onClick={() => go('newwall')}><I.Plus size={17} />Add a new wall</button></>

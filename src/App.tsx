@@ -39,7 +39,7 @@ import { TopPick } from './Top'
 import { topped } from './tops'
 import { Code, Dye, OwnFloor, Typed } from './Own'
 import { COUNTS, count } from './count'
-import { Asking, Foot, OFFER } from './Offer'
+import { Asking, Foot, Inside, OFFER, Peek } from './Offer'
 import { nap, saveFile } from './help'
 import { Choose, CURVES, Turns } from './bits'
 
@@ -87,8 +87,9 @@ function Home() {
       <section className={'firstpage' + (over ? ' over' : '')}>
         <div className="first-say"><h1>See your new home before you renovate</h1><p>Turn your floor plan into a furnished 3D home you can walk through. Free, with nothing to sign up for.</p></div>
         <div className="first-do"><button className="primary" disabled={busy} onClick={() => file.current!.click()}><I.Upload size={19} strokeWidth={1.8} />{busy ? 'Opening…' : over ? 'Drop it here' : 'Upload floor plan'}</button><button onClick={() => start(newDoc('Untitled home'))}><I.PencilRuler size={19} strokeWidth={1.6} />Draw from scratch</button><small>PDF, JPG or PNG, or a home you saved. It stays on this device{OFFER && ', unless you choose to send it to me'}.</small></div>
-        <Room />
+        <Peek /><Room />
         <ol className="steps3" aria-label="How it works"><li><UploadPic /><div><b>1. Upload your floor plan</b><span>Walls, doors and sizes are read for you.</span></div></li><li><ThemePics /><div><b>2. Pick a layout and a theme</b><span>Furnished to fit. Change anything.</span></div></li><li><WalkPic /><div><b>3. Walk inside</b><span>Look around every room.</span></div></li></ol></section>
+      <Inside />
       <input ref={file} id="plan-file" type="file" hidden accept=".pdf,image/*,.json" onChange={e => { take(e.target.files?.[0]); e.target.value = '' }} />
       {shut && <section><p className="alert" role="alert">Your saved homes could not be read. They may still be there. Reload this page, and use a normal window, not a private one.</p></section>}
       {(!!docs?.length || !!bad.length) && <section><h2>Your projects</h2><div className="cards">{docs?.map(d => <article key={d.id}><button className="card" onClick={() => open(d)}><Guard instead={<svg className="miniplan" />}><MiniPlan d={d} /></Guard><span><b>{d.name}</b><small>{new Date(d.updated).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</small></span></button><button className="icon" aria-label={'Delete ' + d.name} onClick={() => setAsk(d)}><I.Trash2 size={16} /></button></article>)}{bad.map(d => <article key={d.id}><button className="card" onClick={() => saveFile(safe(d.name) + ' - damaged.json', new Blob([d.raw], { type: 'application/json' }))}><span className="miniplan broken"><I.FileWarning size={34} strokeWidth={1.4} /></span><span><b>{d.name}</b><small>This home is damaged and cannot be opened. Click to save its file.</small></span></button><button className="icon" aria-label={'Delete ' + d.name} onClick={() => setAsk(d)}><I.Trash2 size={16} /></button></article>)}</div></section>}
