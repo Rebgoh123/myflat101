@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { engineRef, MiniPlan, Modal } from './App'
 import { assetUrl } from './files'
 import { OFFER, useAsk } from './Offer'
@@ -6,6 +6,7 @@ import * as I from 'lucide-react'
 import offer from './offer.json'
 import { packDoc } from './pieces'
 import { useStore } from './store'
+import { tap } from './tap'
 
 const close = () => { draft = { name: '', email: '', note: '' }; useAsk.setState({ open: '', back: false }) }
 /** What was typed so far, kept while someone goes off to walk through the example. */
@@ -27,7 +28,15 @@ function Example({ walk }: { walk: () => void }) {
 export function See() {
   const at = useRef<HTMLDivElement>(null), home = useAsk(s => s.home), doc = useStore(s => !!s.doc)
   useEffect(() => { let off = () => {}, dead = false; import('./finished').then(m => { if (!dead) off = m.finished(at.current!, home) }); return () => { dead = true; off() } }, [home])
-  return <Modal title="Walk through a finished home" close={() => useAsk.getState().back ? useAsk.setState({ open: 'ask', about: 'tour', back: false }) : close()} wide><Homes /><div className="shot"><div ref={at} className="look" /></div><div className="row end ask-end"><small>{HOMES.find(h => h[0] === home)![2]} Tap an arrow on the floor to step into the next room.</small>{OFFER && doc && <button onClick={() => useAsk.setState({ open: 'ask', about: 'tour' })}>Ask about one of my home</button>}</div></Modal>
+  const view = <><Homes /><div className="shot"><div ref={at} className="look" /></div><small className="note">{HOMES.find(h => h[0] === home)![2]} {tap('Click an arrow on the floor to step into the next room.')}</small></>, shut = () => useAsk.getState().back ? useAsk.setState({ open: 'ask', about: 'tour', back: false }) : close()
+  return <Modal title="Walk through a finished home" close={shut} wide>{OFFER && doc ? <div className="see-two"><section>{view}</section><Order /></div> : view}</Modal>
+}
+/** Right beside the tour, so nobody has to go looking for it. */
+function Order() {
+  const at = useRef<HTMLElement>(null), f = useForm('tour')
+  // Came for this, not to look round: go straight to it. On a phone it is under the tour.
+  useEffect(() => { if (useAsk.getState().about === 'tour') { const t = setTimeout(() => { at.current?.scrollIntoView({ block: 'start' }); at.current?.querySelector('input')?.focus({ preventScroll: true }) }, 60); return () => clearTimeout(t) } }, [])
+  return <section ref={at} className="order">{f.state === 'sent' ? <><h3>Your message is sent</h3><Thanks f={f} /></> : <><h3>Want one of your own home?</h3><p>Optional. I make it from your design for <b>{offer.price}</b>, for an HDB flat. You get the 360° tour, a 2D plan and {offer.changes} rounds of changes.</p>{f.form}</>}</section>
 }
 /** What is on screen already, when that is the home in 3D. Nothing is loaded or walked through for it, so the form opens at once. */
 async function onScreen(): Promise<Pic[]> {
@@ -45,20 +54,26 @@ const parcel = () => { const d = structuredClone(useStore.getState().doc!); for 
 const ABOUT = [['tour', 'A 360° tour of my home'], ['other', 'A question or idea']] as const
 /** One short form for everything. The home goes along only for a tour, and only if the person leaves the box ticked. */
 export function Ask() {
-  const doc = useStore(s => s.doc), [about, setAbout] = useState<'tour' | 'other'>(() => useAsk.getState().about || (doc ? 'tour' : 'other')), [share, setShare] = useState(true)
+  const doc = useStore(s => s.doc), [about, setAbout] = useState<'tour' | 'other'>(() => useAsk.getState().about || (doc ? 'tour' : 'other')), tour = about === 'tour', f = useForm(about, <div className="about" role="group" aria-label="What is it about?">{ABOUT.map(([k, n]) => <button key={k} type="button" aria-pressed={about === k} onClick={() => setAbout(k)}>{n}</button>)}</div>)
+  if (f.state === 'sent') return <Modal title="Your message is sent" close={close}><Thanks f={f} /><div className="row end"><button className="primary" onClick={close}>Done</button></div></Modal>
+  return <Modal title={tour ? 'Get a 360° tour of your home' : 'Contact me'} close={close} wide={tour}><div className={tour ? 'ask-two' : ''}>{tour && <Example walk={() => { f.keep(); useAsk.setState({ open: 'see', back: true }) }} />}{f.form}</div></Modal>
+}
+const Thanks = ({ f }: { f: ReturnType<typeof useForm> }) => <p>Thank you, {f.name.trim()}. I will write back to <b>{f.email.trim()}</b>.{f.tour && ' There is nothing to pay until we have agreed.'}</p>
+function useForm(about: 'tour' | 'other', top?: ReactNode) {
+  const doc = useStore(s => s.doc), [share, setShare] = useState(true)
   const [pics, setPics] = useState<Pic[]>([]), [name, setName] = useState(draft.name), [email, setEmail] = useState(draft.email), [note, setNote] = useState(draft.note), [trap, setTrap] = useState(''), [state, setState] = useState<'' | 'sending' | 'sent' | 'failed' | 'full'>('')
   const plan = useRef<HTMLDivElement>(null), home = useMemo(() => doc && { ...doc, levels: doc.levels.map(l => ({ ...l, underlay: undefined })) }, [doc]), tour = about === 'tour', along = tour && share && !!home
   useEffect(() => { if (!doc) return; let off = false; const t = setTimeout(() => onScreen().then(p => { if (!off) setPics(p) }).catch(() => {}), 350); return () => { off = true; clearTimeout(t) } }, [])
   const send = async () => { setState('sending'); try { const all = along ? [...await planPic(plan.current?.querySelector('svg')), ...pics] : [], r = await fetch(offer.send, { method: 'POST', body: JSON.stringify({ about, name, email, note, trap, home: along ? parcel() : '', title: along ? doc!.name : '', pics: all }), signal: AbortSignal.timeout(40000) }); setState(r.ok ? 'sent' : r.status === 429 ? 'full' : 'failed') } catch { setState('failed') } }
-  if (state === 'sent') return <Modal title="Your message is sent" close={close}><p>Thank you, {name.trim()}. I will write back to <b>{email.trim()}</b>.{tour && ' There is nothing to pay until we have agreed.'}</p><div className="row end"><button className="primary" onClick={close}>Done</button></div></Modal>
-  return <Modal title={tour ? 'Get a 360° tour of your home' : 'Contact me'} close={close} wide={tour}><div className={tour ? 'ask-two' : ''}>{tour && <Example walk={() => { draft = { name, email, note }; useAsk.setState({ open: 'see', back: true }) }} />}<form className="ask" onSubmit={e => { e.preventDefault(); if (state !== 'sending') send() }}>
-    <div className="about" role="group" aria-label="What is it about?">{ABOUT.map(([k, n]) => <button key={k} type="button" aria-pressed={about === k} onClick={() => setAbout(k)}>{n}</button>)}</div>
+  const form = <form className="ask" onSubmit={e => { e.preventDefault(); if (state !== 'sending') send() }}>
+    {top}
     <div className="two"><label className="num"><span>Your name</span><input required maxLength={80} autoComplete="name" value={name} onChange={e => setName(e.target.value)} /></label>
       <label className="num"><span>Your email</span><input required type="email" maxLength={200} autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} /></label></div>
-    <label className="num"><span>{tour ? 'Anything I should know? (optional)' : 'Your message'}</span><textarea rows={4} required={!tour} maxLength={2000} placeholder={tour ? 'For example: evening light, or a darker floor' : ''} value={note} onChange={e => setNote(e.target.value)} /></label>
+    <label className="num"><span>{tour ? 'Anything I should know? (optional)' : 'Your message'}</span><textarea rows={tour ? 2 : 4} required={!tour} maxLength={2000} placeholder={tour ? 'For example: evening light, or a darker floor' : ''} value={note} onChange={e => setNote(e.target.value)} /></label>
     <input className="trap" tabIndex={-1} autoComplete="off" aria-hidden="true" value={trap} onChange={e => setTrap(e.target.value)} />
     {tour && (home ? <><label className="tick"><input type="checkbox" checked={share} onChange={e => setShare(e.target.checked)} /><span>Send my home design too</span></label>{share && <div className="ask-pics"><figure ref={plan as never}><MiniPlan d={home} /><figcaption>Your plan</figcaption></figure>{pics.map(p => <figure key={p.name}><img src={p.url} alt={p.name} /><figcaption>{p.name}</figcaption></figure>)}</div>}</> : <p className="note">No design yet? Write to me anyway. Or open your home first, and its design can be sent along.</p>)}
     {state === 'failed' && <p className="alert" role="alert">It could not be sent. Check your internet and press Send again. Nothing you typed is lost.</p>}
     {state === 'full' && <p className="alert" role="alert">I have had too many messages today. Please send this again tomorrow.</p>}
-    <div className="row end ask-end"><small>I only use this to reply to you.{along && ' The floor plan picture you uploaded is not sent.'}</small><button className="primary" disabled={state === 'sending'}>{state === 'sending' ? 'Sending…' : 'Send'}</button></div></form></div></Modal>
+    <div className="row end ask-end"><small>I only use this to reply to you.{along && ' The floor plan picture you uploaded is not sent.'}</small><button className="primary" disabled={state === 'sending'}>{state === 'sending' ? 'Sending…' : 'Send'}</button></div></form>
+  return { form, state, name, email, tour, keep: () => { draft = { name, email, note } } }
 }
