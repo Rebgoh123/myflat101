@@ -39,7 +39,7 @@ import { TopPick } from './Top'
 import { topped } from './tops'
 import { Code, Dye, OwnFloor, Typed } from './Own'
 import { COUNTS, count } from './count'
-import { Asking, Offer, OFFER } from './Offer'
+import { Asking, Offer, OFFER, useAsk } from './Offer'
 
 const save = (name: string, data: string | Blob) => { const a = document.createElement('a'); a.href = typeof data === 'string' ? data : URL.createObjectURL(data); a.download = name; a.click() }
 const safe = (n: string) => n.replace(/[^\w\- ]+/g, '').trim() || 'project'
@@ -81,11 +81,11 @@ function Home() {
     catch (e) { console.error(e); say(whyNot(f, e, true)) } setBusy(false)
   }
   return <div className="home" onDragOver={e => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={e => { e.preventDefault(); setOver(false); take(e.dataTransfer.files[0]) }}>
-    <header><Logo /><b>Myflat101</b></header>
+    <header><Logo /><b>Myflat101</b>{OFFER && <button className="contact" onClick={() => useAsk.setState({ open: 'ask', about: 'other' })}><I.Mail size={17} />Contact me</button>}</header>
     <main>
       <section className={'start' + (over ? ' over' : '')}><div><h1>See your new home before you renovate</h1><p>Upload your floor plan. Pick a layout and a theme, then walk inside. It is free, with nothing to sign up for.</p>
         <div className="ways"><button className="primary" disabled={busy} onClick={() => file.current!.click()}><I.Upload size={19} strokeWidth={1.8} />{busy ? 'Opening…' : over ? 'Drop it here' : 'Upload floor plan'}</button><button onClick={() => start(newDoc('Untitled home'))}><I.PencilRuler size={19} strokeWidth={1.6} />Draw from scratch</button></div>
-        <small>PDF, JPG or PNG. You can also drop it here, or open a project you saved. Your plan stays on this device{OFFER && ', unless you send it to me to ask for a 360° tour'}.{COUNTS && ' We only count how often Myflat101 is opened and a home is started, nothing about you or your plan.'}</small>{maker() && <button className="link more" onClick={() => useMaker.setState({ open: true })}><I.Rotate3d size={16} />Extra: make realistic 360° tours with Blender</button>}</div>
+        <small>PDF, JPG or PNG. You can also drop it here, or open a project you saved. Your plan stays on this device{OFFER && ', unless you choose to send it to me'}.{COUNTS && ' We only count how often Myflat101 is opened and a home is started, nothing about you or your plan.'}</small>{maker() && <button className="link more" onClick={() => useMaker.setState({ open: true })}><I.Rotate3d size={16} />Extra: make realistic 360° tours with Blender</button>}</div>
         <div><Room /><Offer /></div></section>
       <input ref={file} id="plan-file" type="file" hidden accept=".pdf,image/*,.json" onChange={e => { take(e.target.files?.[0]); e.target.value = '' }} />
       {shut && <section><p className="alert" role="alert">Your saved homes could not be read. They may still be there. Reload this page, and use a normal window, not a private one.</p></section>}

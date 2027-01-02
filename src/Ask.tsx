@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import * as I from 'lucide-react'
-import { engineRef, Look360, MiniPlan, Modal } from './App'
-import living from './assets/tex/tour_living.webp?url'
+import { engineRef, MiniPlan, Modal } from './App'
 import { assetUrl } from './files'
-import { useAsk } from './Offer'
+import { OFFER, useAsk } from './Offer'
+import * as I from 'lucide-react'
 import offer from './offer.json'
 import { packDoc } from './pieces'
 import { useStore } from './store'
@@ -11,17 +10,24 @@ import examples from './examples.json'
 import type { Route } from './tour'
 
 const PICS = import.meta.glob('./assets/tours/*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>
-const close = () => useAsk.setState({ open: '' })
-/** One finished tour. Its pictures are fetched only when it is looked at. */
-function Example({ n }: { n: number }) {
-  const at = useRef<HTMLDivElement>(null), x = examples[n] as { id: string; name: string; route?: Route }
-  useEffect(() => { const route = x.route; if (!route) return; let off = () => {}, dead = false; import('./tour').then(m => { if (dead) return; off = m.showTour(at.current!, m.shown({ route, pics: Object.fromEntries(route.spots.map(s => [s.id, true])) } as never, x.name, id => assetUrl(PICS[`./assets/tours/${x.id}_${route.spots.findIndex(s => s.id === id) + 1}.webp`]))) }); return () => { dead = true; off() } }, [x])
-  return x.route ? <div ref={at} className="look" /> : <Look360 url={assetUrl(living)} />
+const close = () => { draft = { name: '', email: '', note: '' }; useAsk.setState({ open: '', back: false }) }
+/** What was typed so far, kept while someone goes off to walk through the example. */
+let draft = { name: '', email: '', note: '' }
+const SHOWN = import.meta.glob('./assets/shown/*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>
+const shot = (id: string) => assetUrl(SHOWN[`./assets/shown/${id}.webp`])
+const ROOMS = [['living', 'Living and dining'], ['kitchen', 'Kitchen'], ['bedroom', 'Main bedroom'], ['toilet', 'Main toilet'], ['plan', '2D plan']] as const
+/** A finished home, shown first and large, so people know what they would be paying for. */
+function Example({ walk }: { walk: () => void }) {
+  const [n, setN] = useState(0), [id, name] = ROOMS[n]
+  return <section className="eg"><div className="eg-big"><img src={shot(id)} width={1080} height={720} alt={`${name} of a finished home`} /><button type="button" onClick={walk}><I.Rotate3d size={20} />Walk through this home</button></div>
+    <div className="eg-strip" role="group" aria-label="Pictures of the finished home">{ROOMS.map(([k, t], i) => <button key={k} type="button" aria-pressed={i === n} onClick={() => setN(i)}><img src={shot(k + '_s')} alt="" /><span>{t}</span></button>)}</div>
+    <p><b>{offer.price}</b><span>for an HDB flat</span></p><ul><li><I.Check size={17} />A 360° tour of every room, in your own design</li><li><I.Check size={17} />A 2D floor plan with the furniture in</li><li><I.Check size={17} />{offer.changes} rounds of changes</li></ul></section>
 }
-const Examples = () => { const [n, setN] = useState(0); return <><div className="chips" role="group" aria-label="Example">{examples.map((x, i) => <button key={x.id} aria-pressed={i === n} onClick={() => setN(i)}>{x.name}</button>)}</div><div className="shot"><Example key={n} n={n} /></div></> }
+/** One finished home to walk through. Its pictures are fetched only when it is looked at. */
 export function See() {
-  const home = useStore(s => !!s.doc)
-  return <Modal title="What a finished tour looks like" close={close} wide><Examples /><p className="note">Designed in Myflat101 on typical HDB floor plans. The walls, doors and windows are where the plan has them. Yours is made from your own design.</p>{home && <div className="row end"><button className="primary" onClick={() => useAsk.setState({ open: 'ask' })}>Get my tour</button></div>}</Modal>
+  const at = useRef<HTMLDivElement>(null), x = examples[0] as { id: string; name: string; route: Route }
+  useEffect(() => { let off = () => {}, dead = false; import('./tour').then(m => { if (dead) return; const { route } = x; off = m.showTour(at.current!, m.shown({ route, pics: Object.fromEntries(route.spots.map(s => [s.id, true])) } as never, x.name, id => assetUrl(PICS[`./assets/tours/${x.id}_${route.spots.findIndex(s => s.id === id) + 1}.webp`]))) }); return () => { dead = true; off() } }, [x])
+  return <Modal title="Walk through a finished home" close={() => useAsk.getState().back ? useAsk.setState({ open: 'ask', about: 'tour', back: false }) : close()} wide><div className="shot"><div ref={at} className="look" /></div><div className="row end ask-end"><small>A typical 4-room HDB flat in a modern wabi-sabi style. Tap an arrow on the floor to step into the next room.</small>{OFFER && <button className="primary" onClick={() => useAsk.setState({ open: 'ask', about: 'tour' })}>Get one of my home</button>}</div></Modal>
 }
 /** What is on screen already, when that is the home in 3D. Nothing is loaded or walked through for it, so the form opens at once. */
 async function onScreen(): Promise<Pic[]> {
@@ -36,22 +42,22 @@ async function planPic(svg: SVGSVGElement | null | undefined): Promise<Pic[]> {
 type Pic = { name: string; url: string }
 /** What gets sent: the home without the uploaded floor plan picture, which often has an address printed on it. */
 const parcel = () => { const d = structuredClone(useStore.getState().doc!); for (const l of d.levels) delete l.underlay; const s = packDoc(d); return s.length < 3e6 ? s : JSON.stringify(d) }
+const ABOUT = [['tour', 'A 360° tour of my home'], ['other', 'A question or idea']] as const
+/** One short form for everything. The home goes along only for a tour, and only if the person leaves the box ticked. */
 export function Ask() {
-  const [pics, setPics] = useState<Pic[]>([]), [see, setSee] = useState(false), [name, setName] = useState(''), [email, setEmail] = useState(''), [note, setNote] = useState(''), [trap, setTrap] = useState(''), [state, setState] = useState<'' | 'sending' | 'sent' | 'failed'>('')
-  const plan = useRef<HTMLDivElement>(null), home = useMemo(() => { const d = { ...useStore.getState().doc! }; d.levels = d.levels.map(l => ({ ...l, underlay: undefined })); return d }, [])
-  useEffect(() => { let off = false; const t = setTimeout(() => onScreen().then(p => { if (!off) setPics(p) }).catch(() => {}), 350); return () => { off = true; clearTimeout(t) } }, [])
-  const send = async () => { setState('sending'); try { const all = [...await planPic(plan.current?.querySelector('svg')), ...pics], r = await fetch(offer.send, { method: 'POST', body: JSON.stringify({ name, email, note, trap, home: parcel(), title: useStore.getState().doc!.name, pics: all }), signal: AbortSignal.timeout(40000) }); setState(r.ok ? 'sent' : 'failed') } catch { setState('failed') } }
-  if (state === 'sent') return <Modal title="Your request is sent" close={close}><p>Thank you, {name.trim()}. I will write to <b>{email.trim()}</b> about your tour. There is nothing to pay until then.</p><div className="row end"><button className="primary" onClick={close}>Back to my home</button></div></Modal>
-  return <Modal title="Get a realistic 360° tour" close={close} wide><form className="ask" onSubmit={e => { e.preventDefault(); if (state !== 'sending') send() }}>
-    <section><h3>Your home now</h3><div className="ask-pics"><figure ref={plan as never}><MiniPlan d={home} /><figcaption>Your plan</figcaption></figure>{pics.map(p => <figure key={p.name}><img src={p.url} alt={p.name} /><figcaption>{p.name}</figcaption></figure>)}</div>
-      <p className="note"><b>{offer.price} for an HDB flat.</b> I turn your home into realistic pictures you can look around in. You start at the front door and go from room to room, through every room. {offer.changes} rounds of changes are included. One round is one list of changes.</p>
-      {see ? <Examples /> : <button type="button" className="wide" onClick={() => setSee(true)}><I.Rotate3d size={17} />See finished examples</button>}</section>
-    <section><h3>Where do I reach you?</h3>
-      <label className="num"><span>Your name</span><input required maxLength={80} autoComplete="name" value={name} onChange={e => setName(e.target.value)} /></label>
-      <label className="num"><span>Your email</span><input required type="email" maxLength={200} autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} /></label>
-      <label className="num"><span>Anything I should know? (optional)</span><textarea rows={3} maxLength={2000} placeholder="For example: evening light, or a darker floor" value={note} onChange={e => setNote(e.target.value)} /></label>
-      <input className="trap" tabIndex={-1} autoComplete="off" aria-hidden="true" value={trap} onChange={e => setTrap(e.target.value)} />
-      <p className="note"><b>Send shares these with me:</b> your home design, the pictures above, your name, email and message. I use them only to make your tour. The floor plan picture you uploaded is not sent.</p>
-      {state === 'failed' && <p className="alert" role="alert">It could not be sent. Check your internet and press Send again. Nothing you typed is lost.</p>}
-      <div className="row end"><button type="button" onClick={close}>Not now</button><button className="primary" disabled={state === 'sending'}>{state === 'sending' ? 'Sending…' : 'Send my request'}</button></div></section></form></Modal>
+  const doc = useStore(s => s.doc), [about, setAbout] = useState<'tour' | 'other'>(() => useAsk.getState().about || (doc ? 'tour' : 'other')), [share, setShare] = useState(true)
+  const [pics, setPics] = useState<Pic[]>([]), [name, setName] = useState(draft.name), [email, setEmail] = useState(draft.email), [note, setNote] = useState(draft.note), [trap, setTrap] = useState(''), [state, setState] = useState<'' | 'sending' | 'sent' | 'failed'>('')
+  const plan = useRef<HTMLDivElement>(null), home = useMemo(() => doc && { ...doc, levels: doc.levels.map(l => ({ ...l, underlay: undefined })) }, [doc]), tour = about === 'tour', along = tour && share && !!home
+  useEffect(() => { if (!doc) return; let off = false; const t = setTimeout(() => onScreen().then(p => { if (!off) setPics(p) }).catch(() => {}), 350); return () => { off = true; clearTimeout(t) } }, [])
+  const send = async () => { setState('sending'); try { const all = along ? [...await planPic(plan.current?.querySelector('svg')), ...pics] : [], r = await fetch(offer.send, { method: 'POST', body: JSON.stringify({ about, name, email, note, trap, home: along ? parcel() : '', title: along ? doc!.name : '', pics: all }), signal: AbortSignal.timeout(40000) }); setState(r.ok ? 'sent' : 'failed') } catch { setState('failed') } }
+  if (state === 'sent') return <Modal title="Your message is sent" close={close}><p>Thank you, {name.trim()}. I will write back to <b>{email.trim()}</b>.{tour && ' There is nothing to pay until we have agreed.'}</p><div className="row end"><button className="primary" onClick={close}>Done</button></div></Modal>
+  return <Modal title={tour ? 'Get a 360° tour of your home' : 'Contact me'} close={close} wide={tour}><div className={tour ? 'ask-two' : ''}>{tour && <Example walk={() => { draft = { name, email, note }; useAsk.setState({ open: 'see', back: true }) }} />}<form className="ask" onSubmit={e => { e.preventDefault(); if (state !== 'sending') send() }}>
+    <div className="about" role="group" aria-label="What is it about?">{ABOUT.map(([k, n]) => <button key={k} type="button" aria-pressed={about === k} onClick={() => setAbout(k)}>{n}</button>)}</div>
+    <div className="two"><label className="num"><span>Your name</span><input required maxLength={80} autoComplete="name" value={name} onChange={e => setName(e.target.value)} /></label>
+      <label className="num"><span>Your email</span><input required type="email" maxLength={200} autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} /></label></div>
+    <label className="num"><span>{tour ? 'Anything I should know? (optional)' : 'Your message'}</span><textarea rows={4} required={!tour} maxLength={2000} placeholder={tour ? 'For example: evening light, or a darker floor' : ''} value={note} onChange={e => setNote(e.target.value)} /></label>
+    <input className="trap" tabIndex={-1} autoComplete="off" aria-hidden="true" value={trap} onChange={e => setTrap(e.target.value)} />
+    {tour && (home ? <><label className="tick"><input type="checkbox" checked={share} onChange={e => setShare(e.target.checked)} /><span>Send my home design too</span></label>{share && <div className="ask-pics"><figure ref={plan as never}><MiniPlan d={home} /><figcaption>Your plan</figcaption></figure>{pics.map(p => <figure key={p.name}><img src={p.url} alt={p.name} /><figcaption>{p.name}</figcaption></figure>)}</div>}</> : <p className="note">No design yet? Write to me anyway. Or open your home first, and its design can be sent along.</p>)}
+    {state === 'failed' && <p className="alert" role="alert">It could not be sent. Check your internet and press Send again. Nothing you typed is lost.</p>}
+    <div className="row end ask-end"><small>I only use this to reply to you.{along && ' The floor plan picture you uploaded is not sent.'}</small><button className="primary" disabled={state === 'sending'}>{state === 'sending' ? 'Sending…' : 'Send'}</button></div></form></div></Modal>
 }
