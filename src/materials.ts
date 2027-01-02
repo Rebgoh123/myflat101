@@ -43,7 +43,11 @@ export const paint = (color: string) => once('p|' + color, () => new THREE.MeshS
 export const plain = (color: string, rough = .5, metal = 0) => once(`f|${color}|${rough}|${metal}`, () => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal }))
 export const gloss = (color: string) => once('g|' + color, () => new THREE.MeshPhysicalMaterial({ color, roughness: .16, clearcoat: .6, clearcoatRoughness: .08 }))
 export const glass = () => once('glass', () => new THREE.MeshStandardMaterial({ color: '#dfeaec', roughness: .04, metalness: .1, transparent: true, opacity: .13, depthWrite: false }))
+/** Lightly smoked bronze glass. */
+export const smoked = () => once('tint', () => new THREE.MeshStandardMaterial({ color: '#5a4c3e', roughness: .05, metalness: .2, transparent: true, opacity: .16, depthWrite: false }))
 export const mirror = () => once('mirror', () => new THREE.MeshStandardMaterial({ color: '#eef1f2', roughness: .03, metalness: 1 }))
+/** Thin see-through day curtain. */
+export const voile = (color: string) => once('voile|' + color, () => new THREE.MeshStandardMaterial({ color, roughness: 1, side: THREE.DoubleSide, transparent: true, opacity: .42, depthWrite: false }))
 export const sheer = (color: string) => once('sheer|' + color, () => new THREE.MeshStandardMaterial({ color, map: tex('linen', 'd'), normalMap: tex('linen', 'n'), roughness: 1, side: THREE.DoubleSide }))
 export const cloth = (color: string) => surface('linen', color, { side: THREE.DoubleSide, bump: .6 })
 /** Pinstriped cotton, drawn once per colour pair. One repeat covers 24 cm. */
@@ -88,8 +92,8 @@ const marbleTex = (color: string, slab = false) => {
   const im = picture('marble'), id = 'marble' + color; busy.add(id); im.onerror = () => busy.delete(id); im.onload = () => {
     const w = N / 2, h = N / 4, CUT = [[0, 0], [.5, .1], [.12, .55], [.46, .74], [.3, .28], [.02, .74], [.5, .46], [.2, .02]]
     if (slab) x.drawImage(im, 0, 0, N, N); else for (let r = 0; r < 4; r++) for (let i = 0; i < 2; i++) { const [u, v] = CUT[r * 2 + i], f = (r + i) % 3; x.save(); x.beginPath(); x.rect(i * w, r * h, w, h); x.clip(); x.translate(i * w + w / 2, r * h + h / 2); x.scale(f === 1 ? -1 : 1, f === 2 ? -1 : 1); x.drawImage(im, u * im.width, v * im.height, im.width / 2, im.height / 4, -w / 2, -h / 2, w, h); x.restore() }
-    const d = x.getImageData(0, 0, N, N), D = d.data; if (slab) seamless(D, N, 1); const k = new THREE.Color(color), b = [k.r, k.g, k.b].map(q => Math.round(255 * Math.pow(q, 1 / 2.2))), lum = (b[0] * .3 + b[1] * .59 + b[2] * .11) / 255, dark = lum < .5, V = color === '#f3efe8' ? [196, 150, 84] : dark ? [214, 206, 190] : b.map(q => q * .52 + 8), cl = dark ? .5 : .1
-    for (let i = 0; i < D.length; i += 4) { const e = Math.min(1, (D[i] * .8 + D[i + 2] * .4) / 255) * (dark ? .8 : .92), g = 1 + (D[i + 1] / 255 - .5) * cl * -1; for (let q = 0; q < 3; q++) D[i + q] = (b[q] * (1 - e) + V[q] * e) * g }
+    const d = x.getImageData(0, 0, N, N), D = d.data; if (slab) seamless(D, N, 1); const k = new THREE.Color(color), b = [k.r, k.g, k.b].map(q => Math.round(255 * Math.pow(q, 1 / 2.2))), lum = (b[0] * .3 + b[1] * .59 + b[2] * .11) / 255, dark = lum < .5, V = color === '#f3efe8' ? [196, 150, 84] : color === '#a8c3c8' ? [170, 116, 62] : dark ? [214, 206, 190] : b.map(q => q * .52 + 8), cl = dark ? .5 : .1
+    for (let i = 0; i < D.length; i += 4) { const e = Math.min(1, (D[i] * .8 + D[i + 2] * .4) / 255) * (color === '#343132' ? .4 : dark ? .8 : .92), g = 1 + (D[i + 1] / 255 - .5) * cl * -1; for (let q = 0; q < 3; q++) D[i + q] = (b[q] * (1 - e) + V[q] * e) * g }
     x.putImageData(d, 0, 0); x.strokeStyle = dark ? 'rgba(0,0,0,.6)' : 'rgba(90,86,80,.38)'; x.lineWidth = 1.6; if (!slab) for (let r = 0; r < 4; r++) for (let i = 0; i < 2; i++) x.strokeRect(i * w, r * h, w, h)
     t.needsUpdate = true; busy.delete(id); onLoad() }; return t }
 /** What each floor is made of, with the colours people usually choose. */
@@ -150,9 +154,11 @@ export function slabMat(slab: Slab, color: string): THREE.Material {
     case 'wood': return roleMat('wood', color)
   }
 }
+/** Near-white and greige joinery is smooth paint. Grain on it would only look like streaks. */
+export const painted = (color: string) => { const c = new THREE.Color(color).getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace); return c.l > .7 && c.s < .42 }
 export function roleMat(role: Role, color: string): THREE.Material {
   switch (role) {
-    case 'wood': return surface('oak', color, { rough: .9, bump: .5 })
+    case 'wood': return painted(color) ? plain(color, .5) : surface('oak', color, { rough: .9, bump: .5 })
     case 'fabric': return surface('linen', color)
     case 'accent': return surface('wool', color)
     case 'stone': return plain(color, .28)
@@ -184,14 +190,14 @@ export function woven(name: string, color: string, fleck?: string, o: { bump?: n
 export function fitted(name: string, color: string, fleck: string | undefined, k: number) {
   const m = woven(name, color, fleck); return once(`${m.name}|x${k.toFixed(3)}`, () => { const c = m.clone(); for (const p of ['map', 'normalMap', 'roughnessMap'] as const) if (m[p]) { const src = m[p]!, t = src.clone(); t.repeat.setScalar(k / SIZE[name]); c[p] = t; const wait = () => { if (busy.size) setTimeout(wait, 40); else { t.needsUpdate = true; onLoad() } }; if (busy.size) wait() } return c })
 }
-/** New colours for the chosen parts of a scanned surface, keeping its real grain and wear. */
-export function dyed(m: THREE.MeshStandardMaterial, parts: { is: (h: number, s: number, v: number) => boolean; to: string }[]) {
+/** New colours for the chosen parts of a scanned surface, keeping its real grain and wear; `even` paints over the grain, as a sprayed cabinet looks. */
+export function dyed(m: THREE.MeshStandardMaterial, parts: { is: (h: number, s: number, v: number) => boolean; to: string }[], even = false) {
   const im = m.map?.image as (CanvasImageSource & { width: number; height: number }) | undefined; if (!im || !parts.length) return m
-  return once(`d|${m.uuid}|${parts.map(p => p.to + p.is).join('|')}`, () => {
+  return once(`d|${even ? 1 : 0}|${m.uuid}|${parts.map(p => p.to + p.is).join('|')}`, () => {
     const c = document.createElement('canvas'), w = c.width = im.width, h = c.height = im.height, x = c.getContext('2d', { willReadFrequently: true })!; x.drawImage(im, 0, 0); const px = x.getImageData(0, 0, w, h), D = px.data, which = new Int8Array(w * h).fill(-1), sum = parts.map(() => [0, 0])
-    for (let i = 0; i < which.length; i++) { const r = D[i * 4], g = D[i * 4 + 1], b = D[i * 4 + 2], M = Math.max(r, g, b), n = Math.min(r, g, b), d = M - n, H = !d ? 0 : (M === r ? ((g - b) / d + 6) % 6 : M === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60, j = parts.findIndex(p => p.is(H, M ? d / M : 0, M / 255)); which[i] = j; if (j >= 0) { sum[j][0] += r * .3 + g * .59 + b * .11; sum[j][1]++ } }
+    for (let i = 0; i < which.length; i++) { const r = D[i * 4], g = D[i * 4 + 1], b = D[i * 4 + 2], M = Math.max(r, g, b), n = Math.min(r, g, b), d = M - n, H = !d ? 0 : (M === r ? ((g - b) / d + 6) % 6 : M === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60, q = parts.findIndex(p => p.is(H, M ? d / M : 0, M / 255)), j = q < 0 && even && H < 55 && M > 10 && d / M > .15 ? 0 : q; which[i] = j; if (j >= 0) { sum[j][0] += r * .3 + g * .59 + b * .11; sum[j][1]++ } }
     const to = parts.map(p => rgb(p.to)), mean = sum.map(([s, n]) => Math.max(4, n ? s / n : 128))
-    for (let i = 0; i < which.length; i++) { const j = which[i]; if (j < 0) continue; const l = (D[i * 4] * .3 + D[i * 4 + 1] * .59 + D[i * 4 + 2] * .11) / mean[j], f = Math.min(1.35, Math.max(.35, Math.pow(l, .75))); for (let k = 0; k < 3; k++) D[i * 4 + k] = to[j][k] * f }
+    for (let i = 0; i < which.length; i++) { const j = which[i]; if (j < 0) continue; const l = (D[i * 4] * .3 + D[i * 4 + 1] * .59 + D[i * 4 + 2] * .11) / mean[j], g = Math.min(1.35, Math.max(.35, Math.pow(l, .75))), f = even ? 1 + (g - 1) * (l < .3 ? .6 : .08) : g; for (let k = 0; k < 3; k++) D[i * 4 + k] = to[j][k] * f }
     x.putImageData(px, 0, 0); const t = m.map!.clone(); t.source = new THREE.Source(c); t.needsUpdate = true; const n = m.clone(); n.map = t; return n
   })
 }

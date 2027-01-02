@@ -10,7 +10,7 @@ It works best on a computer, and also on a phone. There is no account and no AI 
 
 | Pick a layout | Pick a theme |
 |---|---|
-| ![Layout ideas for the example home, with the open kitchen chosen](docs/layouts.webp) | ![Six furniture and colour themes, with Japandi chosen](docs/themes.webp) |
+| ![Layout ideas for the example home, with the open kitchen chosen](docs/layouts.webp) | ![Furniture and colour themes, with Japandi chosen](docs/themes.webp) |
 | **See the plan with its sizes** | **Walk inside** |
 | ![The example home as a 2D plan with room sizes](docs/plan.webp) | ![Standing in the living room of the example home](docs/walk.webp) |
 
@@ -30,16 +30,6 @@ npm run dev
 It opens at http://localhost:5188. `npm test` runs the automatic checks.
 
 `npm run build` makes a website in `dist/web` and a single file, `dist/Myflat101.html`, that opens with a double-click.
-
-## Optional: realistic 360° tours with Blender
-Everything else works without this. You need a Mac with an Apple chip (M1 or newer), macOS 14 or newer, and 3 GB of free space.
-
-1. **Install.** Open the website in Chrome or Edge, press **Extra: make realistic 360° tours with Blender** and download the setup file. Open Terminal and run `bash ~/Downloads/myflat101-3d-setup.sh`. It downloads Blender from blender.org into a folder called "Myflat101 3D".
-2. **Switch it on.** It starts by itself after installing. Next time, double-click **Start Myflat101 3D** in that folder and keep its window open.
-3. **Connect.** Press **Connect** in the same guide, then **Allow** when the browser asks. In the copy you download, your Mac asks instead, only the first time.
-4. **Make a tour.** Open your home, then choose **Take a photo**, **360° tour** and **Make tour**. **Save to share** makes one file that opens on any computer.
-
-The pictures are made on your own computer. If you host your own copy of the website, download the setup file from your copy, so the photo tool accepts it.
 
 ## Add furniture from a shop, with your own AI
 Open this folder with an AI agent and give it a shop link, PDF or photo. [AGENTS.md](AGENTS.md) tells it what to do. You can also do this inside the app, without the code.

@@ -6,6 +6,15 @@ const sides = (g: Graph, x: number, y: number, ux: number, uy: number, d: number
 function leadsOut(L: Level, g: Graph) {
   return L.openings.some(o => { if (o.kind !== 'door' && o.kind !== 'gap') return false; const w = L.walls.find(w => w.id === o.wall); if (!w || w.open) return false; const n = dist(w.a, w.b) || 1, ux = (w.b.x - w.a.x) / n, uy = (w.b.y - w.a.y) / n, S = sides(g, w.a.x + ux * o.at, w.a.y + uy * o.at, ux, uy, w.t / 2 + 10); return S.some(f => f) && S.some(f => !f) })
 }
+/** The front door: where it is and which way leads in. */
+export function frontDoor(L: Level, g: Graph): { at: { x: number; y: number }; into: { x: number; y: number }; room: string } | null {
+  const all = [...L.openings, ...(m => m ? [{ ...m, kind: 'door' as const }] : [])(missingDoor(L, g))].flatMap(o => {
+    if (o.kind !== 'door' && o.kind !== 'gap') return []; const w = L.walls.find(w => w.id === o.wall); if (!w || w.open) return []
+    const n = dist(w.a, w.b) || 1, ux = (w.b.x - w.a.x) / n, uy = (w.b.y - w.a.y) / n, at = { x: w.a.x + ux * o.at, y: w.a.y + uy * o.at }, [p, q] = sides(g, at.x, at.y, ux, uy, w.t / 2 + 10), f = p ?? q; if (p && q || !f?.room || /shelter|bomb/i.test(f.room.name)) return []
+    const k = p ? 1 : -1; return [{ at, into: { x: -uy * k, y: ux * k }, room: f.room.id, cost: (lived(f) ? 0 : f.room.type === 'kitchen' ? 2 : 4) + (o.kind === 'door' ? 0 : 1) }]
+  }).sort((a, b) => a.cost - b.cost)
+  return all[0] ?? null
+}
 const lived = (f?: Face | null) => f?.room?.type === 'living' || f?.room?.type === 'dining'
 /** The likeliest place for a front door that is missing: a plain outer wall of the living room, or of the kitchen where the way in passes it, close to the bomb shelter or the kitchen. Null when the home has one, or when there is nothing to go by. */
 export function missingDoor(L: Level, g: Graph = analyse(L)): { wall: string; at: number; w: number; r: Rect } | null {

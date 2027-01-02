@@ -4,7 +4,7 @@ import { paintOf } from './paints'
 /** A section, as fractions of the wall from the left end and up from the floor. Without a look it keeps the room's paint. */
 export type Part = { id: string; x0: number; x1: number; y0: number; y1: number; look?: string; color?: string }
 /** `c` is a point on the wall and `n` the way it faces, so the design finds its wall again after walls are moved or joined. */
-export type WallFace = { id: string; room: string; c: Pt; n: Pt; parts: Part[] }
+export type WallFace = { id: string; room: string; c: Pt; n: Pt; parts: Part[]; /** The look a theme gave it. Once somebody changes the wall it no longer matches, and the wall is theirs. */ auto?: string }
 export type Hole = { x0: number; x1: number; y0: number; y1: number; kind: string; /** A door drawn closed. */ shut?: boolean }
 /** `a` is the left end and `b` the right, looking at the wall from the room. */
 export type Run = { a: Pt; b: Pt; r: Pt; n: Pt; len: number; holes: Hole[]; room: string }
@@ -90,7 +90,7 @@ export const LOOKS: Look[] = [
   { id: 'slats', name: 'Wood slats', group: 'Wood', shape: 'slat', tones: OAKS },
   { id: 'fluted', name: 'Fluted wood', group: 'Wood', shape: 'flute', tones: OAKS },
   { id: 'grain', name: 'Painted wood', group: 'Wood', shape: 'boards', tones: SOFT },
-  { id: 'marble', name: 'Marble', group: 'Stone', shape: 'sheet', tones: [['White', '#f0eeea'], ['White with gold', '#f3efe8'], ['Cream', '#e8dcc8'], ['Grey', '#b9b8b6'], ['Charcoal', '#53575b'], ['Black', '#26262a'], ['Green', '#38504a']] },
+  { id: 'marble', name: 'Marble', group: 'Stone', shape: 'sheet', tones: [['White', '#f0eeea'], ['White with gold', '#f3efe8'], ['Cream', '#e8dcc8'], ['Grey', '#b9b8b6'], ['Charcoal', '#53575b'], ['Black', '#26262a'], ['Green', '#38504a'], ['Blue with gold', '#a8c3c8']] },
   { id: 'travertine', name: 'Travertine', group: 'Stone', shape: 'sheet', tones: [['Ivory', '#e4dac8'], ['Sand', '#d3c1a5'], ['Silver', '#bdb8b0'], ['Walnut', '#96785c']] },
   { id: 'slate', name: 'Slate', group: 'Stone', shape: 'sheet', tones: [['Blue grey', '#5f6c72'], ['Grey green', '#6d7873'], ['Charcoal', '#43474a'], ['Warm grey', '#8b857d']] },
   { id: 'veinslab', name: 'Veined slab', group: 'Stone', shape: 'sheet', tones: [['Stone grey', '#5d5651'], ['Graphite', '#4a4745'], ['Light grey', '#b5b1ab'], ['Beige', '#cbbfae']] },

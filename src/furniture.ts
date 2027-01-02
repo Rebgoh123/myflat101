@@ -1,4 +1,5 @@
 import { topped } from './tops'
+import { shaped, shapedHere } from './modern'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { deinterleaveGeometry, mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
@@ -8,8 +9,8 @@ import { panels, bends, cells, cutsOf } from './carpentry'
 import { DEF, type Role } from './catalog'
 import { assetUrl, carries } from './files'
 import { pieceUrl, whenChanged } from './pieces'
-import { blade, fluted, garment, pampas, plump } from './soft'
-import { cloth, floorMat, slat, stripes, gloss, glass, glow, lit, mirror, plain, roleMat, slabMat, sheer, surface, dyed, fitted, woven, stoneTile } from './materials'
+import { blade, branches, draped, fluted, garment, pampas, plump } from './soft'
+import { cloth, floorMat, slat, stripes, gloss, glass, glow, lit, mirror, plain, roleMat, slabMat, sheer, voile, surface, dyed, fitted, woven, stoneTile, smoked } from './materials'
 import { COVERED, PARTS3D } from './fabrics'
 
 const MODELS = import.meta.glob('./assets/models/*.glb', { query: '?url', eager: true, import: 'default' }) as Record<string, string>
@@ -157,7 +158,7 @@ function recolour(root: THREE.Object3D, it: Item, model: string) {
   const P = PARTS3D[model]; if (!P || !it.color && !it.color2 && !it.fabric) return; root.updateMatrixWorld(true)
   root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; const mat = m.material as THREE.MeshStandardMaterial, dye: { is: (h: number, s: number, v: number) => boolean; to: string }[] = []
     for (const [i, p] of P.entries()) { const to = i ? it.color2 : it.color; if (!p || p.mat && !mat.name.includes(p.mat)) continue; if (p.cover) { if (to || it.fabric) m.material = fitted(it.fabric ?? 'leather', to ?? p.now, it.fleck, span(m)); return } if (to) dye.push({ is: p.is, to }) }
-    if (dye.length) m.material = dyed(mat, dye) })
+    if (dye.length) m.material = dyed(mat, dye, it.grain === false) })
 }
 const FIXED: Partial<Record<Role, string>> = { white: '#f3f2ef', dark: '#17181a', green: '#4d6b43' }
 const tiled = (c: string) => stoneTile(c)
@@ -165,7 +166,7 @@ export function build(it: Item, pal: Palette, clip?: Pt[]): THREE.Group {
   const def = DEF[it.kind], G = new THREE.Group()
   const W = it.w / 100, D = it.d / 100, H = it.h / 100
   const col = (r: Role) => FIXED[r] ?? (pal as unknown as Record<string, string>)[r]
-  const cov = it.fabric ?? (it.fleck ? COVERED[it.kind] : undefined), main = cov ? woven(cov, it.color ?? col(def.main), it.fleck) : it.grain === false && def.main === 'wood' ? plain(it.color ?? '#efeeeb', .5) : roleMat(def.main, it.color ?? col(def.main)), sec = it.slab && it.kind !== 'made' && topped(it) ? slabMat(it.slab, it.slabc ?? it.color2 ?? '#77736e') : roleMat(def.second, it.color2 ?? col(def.second))
+  const cov = it.fabric ?? (it.fleck ? COVERED[it.kind] : undefined), main = cov ? woven(cov, it.color ?? col(def.main), it.fleck) : it.grain && def.main === 'stone' ? surface(new THREE.Color(it.color ?? '#b08f6b').getHSL({ h: 0, s: 0, l: 0 }).l < .42 ? 'walnut' : 'oak', it.color ?? '#b08f6b', { rough: .6, bump: .4 }) : it.grain === false && def.main === 'wood' ? plain(it.color ?? '#efeeeb', .5) : roleMat(def.main, it.color ?? col(def.main)), sec = it.slab && it.kind !== 'made' && topped(it) ? slabMat(it.slab, it.slabc ?? it.color2 ?? '#77736e') : roleMat(def.second, it.color2 ?? col(def.second))
   const metal = roleMat('metal', pal.metal), white = gloss('#f3f2ef'), dark = plain('#17181a', .3), wood = roleMat('wood', pal.wood), linen = surface('linen', '#f1eee8'), gap = plain('#0d0d0e', .9)
   const add = (g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => {
     const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); o.castShadow = o.receiveShadow = true; G.add(o); return o
@@ -185,6 +186,15 @@ export function build(it: Item, pal: Palette, clip?: Pt[]): THREE.Group {
     const n = typeof what === 'number' ? what : Math.min(9, Math.max(0, Math.round(h / .36) - 1)); for (let k = 1; k <= n; k++) b(m, w, .016, d - .06, x, y + h * k / (n + 1) - .008, -.025, .001)
   }
   const legs = (m: THREE.Material, h: number, ix = .05, iz = .05, r = .014) => { for (const x of [-1, 1]) for (const z of [-1, 1]) add(cyl(r, r * .75, h, 16), m, x * (W / 2 - ix), h / 2, z * (D / 2 - iz)) }
+  /** Mattress, pillows, duvet and throw, as loose cloth. */
+  const bedding = (grey: THREE.Material) => {
+      const sim = SIM[it.kind], set = loaded.get(sim); if (!set) { loadModel(sim); return }
+      const own = DEF[it.kind], two = { side: THREE.DoubleSide }, duvet = it.color || it.fabric ? woven(cov ?? 'linen', it.color ?? col(def.main), it.fleck, { ...two, bump: .6 }) : surface('linen', '#f1eee8', { ...two, bump: .5 }), c = set.clone(true)
+      const M: Record<string, THREE.Material> = { Mattress: it.kind === 'bedU' ? duvet : linen, Duvet: duvet, Throw: it.kind === 'bedU' ? duvet : surface('wool', it.color2 ?? pal.accent, two), Cushion: surface('wool', it.color2 ?? pal.accent), Pillow_a: it.kind === 'bedU' ? duvet : linen, Pillow_b: it.kind === 'bedU' ? surface('linen', it.color2 ?? pal.accent, { bump: .5 }) : grey }
+      c.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) { const k = Object.keys(M).find(k => (m.name + ' ' + (m.parent?.name ?? '')).includes(k)); m.material = M[k ?? 'Mattress']; m.castShadow = m.receiveShadow = true } })
+      c.scale.set(W / (own.w / 100), 1, D / (own.d / 100)); G.add(c)
+  }
+  if (shapedHere(it) && shaped(it, { W, D, H, main, sec, pal, dark, add, b, cyl, lathe, bed: () => bedding(main) })) return G
   if (def.missing) { b(plain('#cfd1d6', .9), W, H, D, 0, 0, 0, .02); return G }
   if (def.own && !def.mine && !carries(def.model!)) return build({ ...it, kind: 'sofa3' }, pal, clip)
   if (def.model) {
@@ -208,13 +218,14 @@ export function build(it: Item, pal: Palette, clip?: Pt[]): THREE.Group {
   }
   /** Joinery: carcass with shadow-gap doors or drawers and slim pulls. */
   const cab = (cols: number, rows: number[], y0: number, h: number, w = W, x0 = 0, d = D, pull: 'v' | 'h' | 'none' = 'h') => {
+    if (it.plain) pull = 'none'
     const ajar = !!it.ajar; if (ajar) { b(main, w - .02, h - .02, .01, x0, y0 + .01, -d / 2 + .006, .001); b(main, w - .02, .018, d - .04, x0, y0, -.02, .001) } else b(gap, w - .01, h - .01, d - .03, x0, y0 + .005, -.012, .002)
     b(main, .018, h, d - .022, x0 - w / 2 + .009, y0, -.011); b(main, .018, h, d - .022, x0 + w / 2 - .009, y0, -.011)
     b(main, w, .018, d - .022, x0, y0 + h - .018, -.011)
     const cw = w / cols, sum = rows.reduce((a, c) => a + c, 0); let y = y0
     for (const [k, r] of rows.entries()) {
       // Low fronts are drawers. The big front of a hob is its oven, which stays shut.
-      const rh = (r / sum) * h, draw = rh < .42, oven = it.kind === 'hob' && !draw; if (ajar && k) b(main, w - .02, .016, d - .04, x0, y - .008, -.02, .001)
+      const rh = (r / sum) * h, draw = rh < .42 || it.doors === 3 && it.kind !== 'upper', oven = it.kind === 'hob' && !draw && !it.plain; if (ajar && k) b(main, w - .02, .016, d - .04, x0, y - .008, -.02, .001)
       if (ajar) for (let i = draw ? 1 : 2; i < cols; i += draw ? 1 : 2) b(main, .018, rh, d - .04, x0 - w / 2 + cw * i, y, -.02, .001)
       if (ajar && !draw && !oven) for (let i = 0; i < cols; i += 2) { const n = Math.min(2, cols - i); inside(main, x0 - w / 2 + cw * (i + n / 2), cw * n - .02, y + .018, rh - .036, d, it.kind === 'sink' ? 0 : it.kind === 'wardrobe' && i % 4 === 0 ? 'rail' : undefined) }
       for (let i = 0; i < cols; i++) {
@@ -284,6 +295,7 @@ export function build(it: Item, pal: Palette, clip?: Pt[]): THREE.Group {
       for (const s of [-1, 1]) { const f = pt(s * .86), r = pt(s * .34); rod([s * (W / 2 - .03), 0, D / 2 - .03], [f[0] * .97, f[1] - .01, f[2] + .03], .012, .018); rod([s * (W / 2 - .09), 0, -D / 2 + .005], [r[0], r[1] - .02, r[2]], .012, .017); b(sec, .02, .045, D * .62, s * (W / 2 - .055), sh - .06, .01, .006) }
       b(sec, W - .11, .045, .02, 0, sh - .06, D / 2 - .075, .006); b(sec, W - .16, .045, .02, 0, sh - .06, -D / 2 + .09, .006); b(it.fabric || it.color ? main : surface('leather', '#4a2c20'), W - .09, .035, D - .1, 0, sh - .02, .01, .016, .008); break
     }
+    case 'drum': { const r = Math.min(W, D) / 2, e = .012, R = r - .05; add(lathe([[R, 0], [R, .03], [r - e, .03], [r, .03 + e], [r, H - e], [r - e * .3, H - e * .3], [r - e, H], [0, H]], `drum${W}|${D}|${H}`), main); break }
     case 'sideR': { const f = plain(it.color2 ?? '#1b1c1e', .55, .2); add(cyl(W / 2, W / 2, .03, 72), f, 0, H - .02); add(cyl(W / 2 - .035, W / 2 - .035, .006, 72), it.color || it.fabric ? main : surface('leather', '#a4613a'), 0, H - .003); for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + .6; add(cyl(.009, .009, H - .03, 14), f, Math.sin(a) * (W / 2 - .03), (H - .03) / 2, Math.cos(a) * (W / 2 - .03)) } break }
     case 'ottoman': b(main, W, H - .15, D, 0, .15, 0, .05, .018); for (const x of [-1, 1]) for (const z of [-1, 1]) add(cyl(.024, .017, .16, 20), sec, x * (W / 2 - .08), .08, z * (D / 2 - .08)); break
     case 'console': { const f = plain(it.color ?? '#141516', .6), n = Math.max(2, Math.round(W / .6)), g = gloss(it.color ?? '#0b0c0d'), w = (W - .03) / n; b(f, W, .02, D, 0, H - .02, 0, .003); if (it.ajar) { b(f, W - .004, .02, D - .03, 0, .15, -.012, .002); b(f, W - .004, H - .17, .01, 0, .15, -D / 2 + .01, .001); for (let i = 0; i <= n; i += 2) b(f, .018, H - .17, D - .04, clamp(-W / 2 + .015 + w * i, -W / 2 + .011, W / 2 - .011), .15, -.018, .001); if (n % 2) b(f, .018, H - .17, D - .04, W / 2 - .011, .15, -.018, .001) } else b(f, W - .004, H - .17, D - .03, 0, .15, -.012, .002); for (let i = 0; i < n; i++) { const x = -W / 2 + .015 + w * (i + .5), from = G.children.length, side = i % 2 ? -1 : 1; b(g, w - .004, H - .185, .012, x, .155, D / 2 - .016, .001); if (it.ajar) swing(from, x - side * w / 2, D / 2 - .01, -side * AJAR) } for (const x of [-1, 1]) for (const z of [-1, 1]) b(f, .025, .16, .025, x * (W / 2 - .02), 0, z * (D / 2 - .025), .002); break }
@@ -320,7 +332,7 @@ export function build(it: Item, pal: Palette, clip?: Pt[]): THREE.Group {
       const cr = plain('#c9ccce', .15, 1), X = -W / 2; for (const [r, h, y] of [[.011, 1.1, .95]]) add(cyl(r, r, h, 18), cr, X + .05, y + h / 2, 0); add(cyl(.011, .011, .34, 18), cr, X + .22, 2.04, 0, 0, 0, Math.PI / 2); add(cyl(.115, .115, .014, 48), cr, X + .38, 2.0, 0); b(cr, .05, .045, .24, X + .045, .92, 0, .012); b(cr, .16, .02, .03, X + .12, .925, 0, .006); add(cyl(.045, .03, .02, 32), cr, X + .12, 1.62, .1, 0, 0, .5); add(cyl(.011, .013, .17, 16), cr, X + .07, 1.56, .1, 0, 0, -.6); break
     }
     case 'bedK': case 'bedQ': case 'bedS': case 'bedU': {
-      const hb = .06, z0 = hb / 2, grey = main
+      const hb = .06, z0 = hb / 2
       // Timber frame and panelled headboard, mattress, then loose bedding.
       if (it.kind === 'bedU') {
         const hd = surface('leather', it.color3 ?? '#4a4e52'), n = Math.max(2, Math.round((W + .1) / .42)), cw = (W + .1) / n, y0 = .28, rh = (H - y0) / 3; b(hd, W + .06, .24, D - .06, 0, .09, .03, .03, .006); b(hd, W + .1, H - .06, .07, 0, .06, -D / 2 + .035, .02)
@@ -329,12 +341,7 @@ export function build(it: Item, pal: Palette, clip?: Pt[]): THREE.Group {
       b(wood, W, .13, D - hb, 0, .16, z0, .008); for (const x of [-1, 1]) for (const z of [-1, 1]) b(wood, .06, .17, .06, x * (W / 2 - .05), 0, z * (D / 2 - .06) + (z > 0 ? 0 : hb), .006)
       b(wood, W + .06, H - .2, .03, 0, .2, -D / 2 + .02, .006); for (const x of [-1, 1]) b(wood, .06, H, hb, x * (W / 2 + .03), 0, -D / 2 + hb / 2, .008); b(wood, W + .12, .05, hb, 0, H - .05, -D / 2 + hb / 2, .008) }
       // Mattress, pillows, duvet and throw were dropped as real cloth in Blender (tools/bed.py), one set for each size.
-      const sim = SIM[it.kind], set = loaded.get(sim); if (!set) { loadModel(sim); break }
-      const own = DEF[it.kind], two = { side: THREE.DoubleSide }, duvet = it.color || it.fabric ? woven(cov ?? 'linen', it.color ?? col(def.main), it.fleck, { ...two, bump: .6 }) : surface('linen', '#f1eee8', { ...two, bump: .5 }), c = set.clone(true)
-      const M: Record<string, THREE.Material> = { Mattress: it.kind === 'bedU' ? duvet : linen, Duvet: duvet, Throw: it.kind === 'bedU' ? duvet : surface('wool', it.color2 ?? pal.accent, two), Cushion: surface('wool', it.color2 ?? pal.accent), Pillow_a: it.kind === 'bedU' ? duvet : linen, Pillow_b: it.kind === 'bedU' ? surface('linen', it.color2 ?? pal.accent, { bump: .5 }) : grey }
-      c.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) { const k = Object.keys(M).find(k => (m.name + ' ' + (m.parent?.name ?? '')).includes(k)); m.material = M[k ?? 'Mattress']; m.castShadow = m.receiveShadow = true } })
-      c.scale.set(W / (own.w / 100), 1, D / (own.d / 100)); G.add(c)
-      break
+      bedding(main); break
     }
     case 'night': cab(1, [1, 1], .1, H - .1); legs(sec, .1, .05, .06, .01); break
     case 'made': {
@@ -353,7 +360,7 @@ export function build(it: Item, pal: Palette, clip?: Pt[]): THREE.Group {
           // A way through: nothing behind it, and panels that swing clear of the door they hide.
           const lo = under ? low : 0, hh = y(q.y1) - lo, dw = fw / q.n; for (let i = 0; i < q.n; i++) { const s = (q.n > 1 ? i >= q.n / 2 : m.flip) ? -1 : 1, hx = q.n > 1 ? fx - fw / 2 + dw * (s < 0 ? i + 1 : i) : fx - s * fw / 2, a = m.ajar ? 1.75 : 0; add(rbox(dw - .003, hh - .014, .02, .0015), face, hx + s * Math.cos(a) * dw / 2, lo + .012 + (hh - .014) / 2, zf + Math.sin(a) * dw / 2, 0, -s * a) } continue
         }
-        if (!(m.airy && (q.is === 'open' || q.is === 'rail'))) b(main, iw, h, .008, cx, low, -D / 2 + .005, .001)
+        if (!(m.airy && (q.is === 'open' || q.is === 'rail'))) { const k = q.is === 'tv' ? .03 : .008 /* clear of a finish on the wall behind */; b(main, iw, h, k, cx, low, -D / 2 + .001 + k / 2, .001) }
         if (q.is === 'tv') { const k = Math.min(iw - .12, (h - .16) * 1.745), tw = [1.89, 1.66, 1.45, 1.23, 1.11, .96].find(v => v <= k) ?? Math.max(.2, k), th = tw / 1.745; b(dark, tw, th, .03, cx, low + t + (h - t - th) / 2, -D / 2 + .035, .005); add(new THREE.PlaneGeometry(tw - .012, th - .012), gloss('#08090b'), cx, low + t + (h - t) / 2, -D / 2 + .0506) }
         const boards = q.is === 'open' ? q.n : q.is === 'glass' || q.is === 'door' && it.ajar ? Math.max(0, Math.round((q.y1 - q.y0) / 35) - 1) : 0; for (let i = 1; i <= boards; i++) if (arc && inBend(cx - iw / 2, cx + iw / 2)) board(main, cx - iw / 2, cx + iw / 2, low + t + (h - t) * i / (boards + 1) - .008, .016, F + .008); else b(main, iw, .016, bd - .03, cx, low + t + (h - t) * i / (boards + 1) - .008, bz - .008, .001)
         if (q.is === 'rail') { const ry = low + h - Math.min(.09, h * .3); add(cyl(.0125, .0125, iw, 20), metal, cx, ry, bz, 0, 0, Math.PI / 2) }
@@ -383,23 +390,63 @@ export function build(it: Item, pal: Palette, clip?: Pt[]): THREE.Group {
     case 'dresser': cab(2, [1.2, 1.1, 1], .1, H - .1); legs(sec, .1, .07, .07, .012); break
     case 'sideboard': cab(Math.max(2, Math.round(W / .45)), [1], .14, H - .14, W, 0, D, 'v'); legs(sec, .14, .12, .08, .012); break
     case 'wardrobe': { b(gap, W - .04, .08, D - .08, 0, 0, -.02); cab(Math.max(1, Math.round(W / .48)), H > 2.3 ? [2.05, H - 2.13] : [1], .08, H - .08, W, 0, D, 'v'); break }
-    case 'tall': b(gap, W - .02, .1, D - .08, 0, 0, -.02); cab(1, [1.3, .85], .1, H - .1, W, 0, D, 'v'); break
+    case 'tall': b(gap, W - .02, .1, D - .08, 0, 0, -.02); cab(it.doors ?? 1, [1.3, .85], .1, H - .1, W, 0, D, 'v'); break
     case 'base': case 'sink': case 'hob': case 'island': {
       const isl = it.kind === 'island'; b(gap, W - .01, .1, D - .1, 0, 0, -.02)
-      if (it.kind === 'hob') { cab(1, [.24, 1], .1, H - .13, W, 0, D, 'none'); b(dark, W - .1, .5, .016, 0, .26, D / 2 + .002, .004); b(metal, W - .22, .014, .02, 0, .7, D / 2 + .03, .006); b(gloss('#0c0d0f'), W * .86, .008, D * .78, 0, H, .01, .003); for (const [x, z, r] of [[-.17, .1, .09], [.17, .1, .07], [-.17, -.12, .07], [.17, -.12, .09]]) add(new THREE.RingGeometry(r - .004, r, 48), plain('#55585c', .4), x * W / .8, H + .0086, z, -Math.PI / 2) }
+      if (it.kind === 'hob') { if (it.plain) cab(1, [1, 1], .1, H - .13, W, 0, D, 'none'); else { cab(1, [.24, 1], .1, H - .13, W, 0, D, 'none'); b(dark, W - .1, .5, .016, 0, .26, D / 2 + .002, .004); b(metal, W - .22, .014, .02, 0, .7, D / 2 + .03, .006) } b(gloss('#0c0d0f'), W * .86, .008, D * .78, 0, H, .01, .003); for (const [x, z, r] of [[-.17, .1, .09], [.17, .1, .07], [-.17, -.12, .07], [.17, -.12, .09]]) add(new THREE.RingGeometry(r - .004, r, 48), plain('#55585c', .4), x * W / .8, H + .0086, z, -Math.PI / 2) }
+      else if (it.doors === 3) cab(1, [1, 1], .1, H - .13, W, 0, D, 'h')
       else cab(Math.max(1, Math.round(W / .45)), it.kind === 'base' ? [1, .32] : [1], .1, H - .13, W, 0, D, 'h')
       b(sec, W, .03, D + (isl ? .06 : .015), 0, H - .03, .008, .004)
       if (it.kind === 'sink') { b(plain('#a9adb0', .25, .9), W * .62, .006, D * .66, 0, H - .001, .02, .002); b(plain('#6d7174', .35, .8), W * .56, .004, D * .56, 0, H + .003, .02, .002); add(cyl(.014, .016, .28, 20), metal, 0, H + .14, -D / 2 + .09); add(cyl(.011, .011, .19, 16), metal, 0, H + .275, -D / 2 + .18, Math.PI / 2) }
       break
     }
     case 'upper': cab(it.doors ?? Math.max(1, Math.round(W / .45)), [1], 0, H, W, 0, D, 'none'); break
-    case 'fridge': { if (it.color) { const g = gloss(it.color); b(plain('#1a1b1d', .5), W, H, D - .05, 0, 0, -.025, .006); for (const [y, h] of [[.03, .24], [.275, .1], [.38, .615]]) b(g, W - .004, H * h - .004, .045, 0, H * y, D / 2 - .025, .004); break } const s = plain('#b9bcbe', .3, .75); b(plain('#707376', .5, .4), W, H, D - .05, 0, 0, -.025, .01); b(s, W - .004, H * .64, .05, 0, H * .355, D / 2 - .025, .012); b(s, W - .004, H * .34, .05, 0, .01, D / 2 - .025, .012); for (const [y, h] of [[H * .42, .5], [H * .12, .34]]) b(metal, .016, h, .03, -W / 2 + .05, y, D / 2 + .02, .007); break }
+    case 'fridge': { if (it.color) { const g = gloss(it.color); b(plain('#1a1b1d', .5), W - .01, H - .01, .01, 0, .005, D / 2 - .052); b(plain(it.color, .5), W, H, D - .05, 0, 0, -.025, .006); for (const [y, h] of [[.03, .24], [.275, .1], [.38, .615]]) b(g, W - .004, H * h - .004, .045, 0, H * y, D / 2 - .025, .004); break } const s = plain('#b9bcbe', .3, .75); b(plain('#707376', .5, .4), W, H, D - .05, 0, 0, -.025, .01); b(s, W - .004, H * .64, .05, 0, H * .355, D / 2 - .025, .012); b(s, W - .004, H * .34, .05, 0, .01, D / 2 - .025, .012); for (const [y, h] of [[H * .42, .5], [H * .12, .34]]) b(metal, .016, h, .03, -W / 2 + .05, y, D / 2 + .02, .007); break }
     case 'db': { const c = plain(it.color ?? '#e4e3df', .45, .1), n = W > 1 ? 2 : 1, w = (W - .03) / n, T = H > 1.5; b(c, W, H, D - .02, 0, 0, -.01, .004); for (let i = 0; i < n; i++) { const x = (i - (n - 1) / 2) * w; b(gap, w - .004, H - .03, .004, x, .015, D / 2 - .019, .001); b(c, w - .012, H - .038, .014, x, .019, D / 2 - .01, .003); b(metal, .022, .07, .01, x + (n > 1 && !i ? 1 : n > 1 ? -1 : 1) * (w / 2 - .045), T ? 1.05 : H * .46, D / 2, .003) } const y = T ? 1.5 : H * .72, sg = add(new THREE.CylinderGeometry(.045, .045, .002, 3), plain('#e9b91f', .5), 0, y, D / 2 - .001, Math.PI / 2); sg.rotation.y = Math.PI; break }
     case 'toilet': { b(white, W * .94, .36, .17, 0, .42, -D / 2 + .09, .035); add(lathe([[0, 0], [.105, 0], [.1, .12], [.14, .28], [.185, .39], [.185, .405], [0, .405]], 'wc'), white, 0, 0, .1).scale.set(W / .38, 1, 1.18); b(white, W * .62, .39, D * .5, 0, 0, -D / 2 + D * .25, .05); const lid = add(cyl(.186, .182, .024, 48), white, 0, .42, .1); lid.scale.set(W / .38, 1, 1.18); add(cyl(.02, .02, .008, 24), metal, 0, .784, -D / 2 + .09); break }
     case 'vanity': cab(W > .7 ? 2 : 1, [1], .32, H - .5, W, 0, D, 'h'); b(sec, W, .025, D, 0, H - .18, 0, .004); add(lathe([[0, .01], [.11, .01], [.185, .1], [.2, .125], [.195, .127], [.175, .1], [.1, .028], [0, .026]], 'basin'), white, 0, H - .155, .03).scale.set(Math.min(1.15, W / .5), 1, .9); add(cyl(.013, .015, .26, 20), metal, 0, H - .03, -D / 2 + .05); add(cyl(.01, .01, .13, 16), metal, 0, H + .09, -D / 2 + .11, Math.PI / 2); break
-    case 'shower': { const gl = glass(); b(plain('#e9e8e5', .4), W, .03, D, 0, 0, 0, .008); for (const [w, d, x, z] of [[W, .008, 0, D / 2 - .004], [.008, D, W / 2 - .004, 0]]) { b(gl, w, H - .05, d, x, .03, z, .001).castShadow = false; b(main, Math.max(w, .014), .014, Math.max(d, .014), x, H - .02, z, .002) } add(cyl(.01, .01, 1.15, 16), main, 0, 1.45, -D / 2 + .05); add(cyl(.11, .11, .01, 40), main, 0, 2.0, -D / 2 + .25); add(cyl(.009, .009, .22, 16), main, 0, 2.02, -D / 2 + .15, Math.PI / 2); b(main, .24, .04, .05, 0, .98, -D / 2 + .04, .01); break }
+    case 'shower': { const gl = glass(); b(plain('#e9e8e5', .4), W, .03, D, 0, 0, 0, .008); for (const [w, d, x, z] of [[W, .008, 0, D / 2 - .004], [.008, D, W / 2 - .004, 0]].slice(it.side === 'right' ? 1 : 0, it.side === 'left' ? 1 : 2)) { b(gl, w, H - .05, d, x, .03, z, .001).castShadow = false; b(main, Math.max(w, .014), .014, Math.max(d, .014), x, H - .02, z, .002) } add(cyl(.01, .01, 1.15, 16), main, 0, 1.45, -D / 2 + .05); add(cyl(.11, .11, .01, 40), main, 0, 2.0, -D / 2 + .25); add(cyl(.009, .009, .22, 16), main, 0, 2.02, -D / 2 + .15, Math.PI / 2); b(main, .24, .04, .05, 0, .98, -D / 2 + .04, .01); break }
     case 'bath': { b(white, W, H, .06, 0, 0, D / 2 - .03, .025); b(white, W, H, .06, 0, 0, -D / 2 + .03, .025); b(white, .08, H, D, -W / 2 + .04, 0, 0, .025); b(white, .08, H, D, W / 2 - .04, 0, 0, .025); b(white, W - .1, .14, D - .08, 0, 0, 0, .02); add(cyl(.014, .014, .2, 16), metal, W / 2 - .06, H + .1, 0); break }
     case 'mirror': b(sec, W, H, .018, 0, 0, -D / 2 + .012, .006); add(new THREE.PlaneGeometry(W - .02, H - .02), mirror(), 0, H / 2, -D / 2 + .0225); break
+    // Hotel pieces: glass-fronted wardrobe with lights and clothes, wine cabinet, waterfall island, stone wall, upholstered bar stool, lit ring.
+    case 'winebar': {
+      const br = plain('#7d654b', .34, .75), inn = plain(it.color2 ?? '#a3978a', .7), n = Math.max(2, Math.round(W / .55)), lo = .9, hi = 1.42, t = .02, dr = (y0: number, y1: number) => { for (let i = 0; i < n; i++) b(main, W / n - .003, y1 - y0 - .003, .02, -W / 2 + W / n * (i + .5), y0 + .0015, D / 2 - .01, .002) }
+      b(gap, W - .02, .08, D - .06, 0, 0, -.02); b(main, W, lo - .08, D - .022, 0, .08, -.011, .001); b(main, W, H - hi, D - .022, 0, hi, -.011, .001); dr(.08, lo - .03); dr(hi, H); b(slabMat('marble', '#f0eeea'), W, .03, D, 0, lo - .03, 0, .002)
+      b(inn, W - t * 2, hi - lo, .02, 0, lo, -D / 2 + .012, .001); for (const q of [-1, 1]) b(main, t, hi - lo, D, q * (W / 2 - t / 2), lo, 0, .001); b(glow, W - .08, .005, .014, 0, hi - .006, -D / 2 + .05, .001); b(br, W - t * 2, .008, .008, 0, hi - .004, D / 2 - .006, .001)
+      const cup = lathe([[0, 0], [.034, .002], [.034, .006], [.004, .012], [.004, .09], [.03, .115], [.04, .15], [.034, .21], [.032, .21], [.037, .15], [0, .1]], 'goblet'), bot = lathe([[0, 0], [.037, 0], [.038, .01], [.038, .19], [.03, .225], [.014, .25], [.0135, .31], [.015, .312], [.015, .318], [0, .318]], 'bottle')
+      for (const [x, z] of [[-.52, .02], [-.42, -.05], [-.32, .03]]) add(cup, glass(), x * W / 1.6, lo, z); for (const [x, c] of [[.4, '#1c2a20'], [.51, '#2a1f1b']] as const) add(bot, gloss(c), x * W / 1.6, lo, -.03), add(cyl(.0385, .0385, .075, 28), plain('#e6dfd0', .8), x * W / 1.6, lo + .1, -.03)
+      b(plain('#35322f', .5), .36, .014, .2, .02, lo, 0, .006); add(cyl(.05, .046, .15, 36), plain('#d9d2c6', .5), -.05, lo + .09, 0); add(cyl(.032, .03, .09, 32), plain('#8c8176', .5), .08, lo + .06, .02); break
+    }
+    case 'closet': {
+      const br = plain('#7d654b', .34, .75), inn = plain(it.color2 ?? '#8f8171', .7), n = Math.max(1, Math.round(W / .62)), cw = W / n, T = .02, base = .08, top = H - .04
+      b(gap, W - .02, base, D - .06, 0, 0, -.02); b(main, W, .04, D, 0, top, 0, .002); b(main, W, T, D - .03, 0, base, -.015, .001); b(inn, W - .02, top - base, .01, 0, base, -D / 2 + .008, .001)
+      for (let i = 0; i <= n; i++) b(i % n ? inn : main, i % n ? T : T * 1.2, top - base, D - .03, -W / 2 + cw * i + (i ? i === n ? -T * .6 : 0 : T * .6), base, -.015, .001)
+      const garment = (x: number, y: number, len: number, c: string, wd: number) => { const k = `garment${len.toFixed(2)},${wd.toFixed(2)}`; let g = geo.get(k); if (!g) { const q = new THREE.Shape(), h = wd / 2; q.moveTo(-.03, 0); q.quadraticCurveTo(-h * .6, -.02, -h, -.085); q.quadraticCurveTo(-h * .98, -len * .5, -h * .94, -len); q.lineTo(h * .94, -len); q.quadraticCurveTo(h * .98, -len * .5, h, -.085); q.quadraticCurveTo(h * .6, -.02, .03, 0); g = new THREE.ExtrudeGeometry(q, { depth: .016, bevelEnabled: true, bevelSize: .008, bevelThickness: .012, bevelSegments: 4, curveSegments: 10 }); g.translate(0, 0, -.008); geo.set(k, g) } add(g, surface('linen', c), x, y, -.01, 0, Math.PI / 2 + (Math.sin(x * 91) * .07)); add(cyl(.0025, .0025, .07, 8), metal, x, y + .03, -.01) }
+      const tone = ['#2c2c2e', '#e9e4da', '#57504a', '#b8a68e', '#34443b', '#d8d0c3', '#3b3d42', '#8d8376', '#f0ede6'], row = (cx: number, y: number, len: number, seed: number) => { add(cyl(.011, .011, cw - T, 20), br, cx, y, -.01, 0, 0, Math.PI / 2); const m = Math.floor((cw - .12) / .052); for (let j = 0; j < m; j++) garment(cx - (m - 1) * .026 + j * .052, y - .055, len * (.9 + .1 * Math.abs(Math.sin(j * 2.3 + seed))), tone[(Math.floor(j / 2) + seed) % tone.length], Math.min(.44, D - .14)) }
+      const shelf = (cx: number, y: number) => b(inn, cw - T, .018, D - .05, cx, y, -.02, .001), fold = (x: number, y: number, k: number, seed: number) => { for (let j = 0; j < k; j++) b(surface('linen', tone[(seed + j) % tone.length]), .25, .034, .3, x, y + j * .035, -.02, .014) }
+      const box = (x: number, y: number, w: number, h: number, c: string) => { b(plain(c, .6), w, h, .28, x, y, -.02, .006); b(plain(c, .5), w + .006, h * .26, .286, x, y + h * .74, -.02, .005) }
+      const bag = (x: number, y: number, w: number, c: string) => { const le = surface('leather', c, { rough: .5 }); b(le, w, w * .72, .11, x, y, .02, .022); add(new THREE.TorusGeometry(w * .24, .007, 10, 30, Math.PI), le, x, y + w * .7, .02); b(br, .03, .022, .006, x, y + w * .48, .077, .003) }
+      for (let i = 0; i < n; i++) {
+        const cx = -W / 2 + cw * (i + .5), mid = Math.abs(i - (n - 1) / 2), lo = base + T, clear = cw - T
+        for (const q of [-1, 1]) b(glow, .006, top - base - .06, .008, cx + q * (clear / 2 - .004), base + .03, D / 2 - .06, .001)
+        if (mid % 2 === (n > 2 ? 0 : 9)) { for (let j = 0; j < 2; j++) b(inn, clear - .01, .19, .02, cx, lo + .004 + j * .196, D / 2 - .05, .002), b(br, .14, .008, .012, cx, lo + .15 + j * .196, D / 2 - .034, .002); shelf(cx, lo + .4); row(cx, 2.02, 1.3, i * 2); shelf(cx, 2.1); box(cx - .13, 2.12, .22, .16, '#4a4642'); box(cx + .13, 2.12, .22, .16, '#4a4642') }
+        else if (n > 2 && mid === 1) { row(cx, 1.16, .8, i + 3); shelf(cx, 1.22); row(cx, 2.04, .66, i + 5); shelf(cx, 2.1); fold(cx - .13, 2.12, 3, i); fold(cx + .13, 2.12, 2, i + 4) }
+        else { for (let k = 0; k < 6; k++) { const y = lo + .02 + (top - lo) * k / 6; if (k) shelf(cx, y - .018); const u = (k + i) % 3; if (u === 0) { fold(cx - .14, y, 4, k + i); fold(cx + .14, y, 3, k + i + 5) } else if (u === 1) bag(cx, y, .3, k > 2 ? '#a58a68' : '#2e2c2b'); else { box(cx - .13, y, .23, .15, '#5a534c'); box(cx + .13, y, .23, .15, '#8f8171') } } }
+        const f = .016, dz = D / 2 - .008; for (const q of [-1, 1]) b(br, f, top - base - .006, .016, cx + q * (cw / 2 - f / 2 - .0015), base + .003, dz, .001), b(br, cw - .003 - f * 2, f, .016, cx, q < 0 ? base + .003 : top - .003 - f, dz, .001)
+        add(new THREE.PlaneGeometry(cw - f * 2, top - base - f * 2), smoked(), cx, (top + base) / 2, dz); b(br, .012, .32, .018, cx + (i % 2 ? -1 : 1) * (cw / 2 - .035), .95, D / 2 + .008, .003)
+      } break
+    }
+    case 'waterfall': { const st = slabMat('marble', it.color ?? '#f0eeea'), t = .05, rb = plain('#35322f', .55), br = plain('#7d654b', .34, .75); b(st, W, t, D, 0, H - t, 0, .003); for (const q of [-1, 1]) b(st, t, H - t, D, q * (W / 2 - t / 2), 0, 0, .003); const w = W - t * 2, d = D - .3, z = -.15 + .02; b(gap, w, .08, d - .06, 0, 0, z); b(rb, w, H - t - .08, d, 0, .08, z, .002); const k = Math.round(w / .04); for (let i = 0; i < k; i++) add(cyl(.0185, .0185, H - t - .085, 14), rb, -w / 2 + w / k * (i + .5), .08 + (H - t - .085) / 2, z + d / 2 + .004); b(br, w, .012, .012, 0, .08, z + d / 2 + .018, .002); b(glow, w - .04, .006, .012, 0, H - t - .008, z + d / 2 + .05, .001); const c = Math.max(2, Math.round(w / .55)); for (let i = 0; i < c; i++) b(rb, w / c - .003, H - t - .11, .018, -w / 2 + w / c * (i + .5), .09, -D / 2 + .012, .002); break }
+    case 'stonewall': { const st = it.slab ? slabMat(it.slab, it.color ?? '#8f8880') : surface('concrete', it.color ?? '#8f8880', { rough: .6, bump: .1 }), n = Math.max(1, Math.round(W / 1.2)); b(gap, W - .01, H - .01, D - .012, 0, 0, -.006); for (let i = 0; i < n; i++) b(st, W / n - .002, H, D - .004, -W / 2 + W / n * (i + .5), 0, .002, .002); break }
+    case 'barC': { const br = plain('#7d654b', .34, .75), sh = .66; add(rbox(W, .09, D, .035, .02), main, 0, sh); const k = `barback${W},${D}`; let g = geo.get(k); if (!g) { const q = new THREE.Shape(), R = W / 2, r = R - .045; q.absarc(0, 0, R, Math.PI * 1.02, Math.PI * 1.98, false); q.absarc(0, 0, r, Math.PI * 1.98, Math.PI * 1.02, true); g = new THREE.ExtrudeGeometry(q, { depth: .2, bevelEnabled: true, bevelSize: .012, bevelThickness: .014, bevelSegments: 5, curveSegments: 40 }); g.rotateX(-Math.PI / 2); geo.set(k, g) } add(g, main, 0, sh + .06, .0, 0, Math.PI); for (const x of [-1, 1]) for (const z of [-1, 1]) add(cyl(.011, .009, sh - .03, 16), br, x * (W / 2 - .07), (sh - .03) / 2, z * (D / 2 - .07)); for (const z of [-1, 1]) b(br, W - .14, .014, .014, 0, .24, z * (D / 2 - .07), .003); for (const x of [-1, 1]) b(br, .014, .014, D - .14, x * (W / 2 - .07), .24, 0, .003); break }
+    case 'ring': { const br = plain('#7d654b', .34, .75), R = W / 2; add(new THREE.TorusGeometry(R, .016, 16, 96), br, 0, .03, 0, Math.PI / 2); add(new THREE.TorusGeometry(R - .002, .0125, 14, 96), glow, 0, .021, 0, Math.PI / 2); for (let i = 0; i < 3; i++) { const a = i / 3 * Math.PI * 2, P = new THREE.Vector3(Math.cos(a) * R, .04, Math.sin(a) * R), Q = new THREE.Vector3(0, H - .02, 0), o = add(cyl(.0012, .0012, P.distanceTo(Q), 6), br); o.position.copy(P).lerp(Q, .5); o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), Q.sub(P).normalize()) } add(cyl(.055, .055, .02, 32), br, 0, H - .01); break }
+    // A thin lit shelf: bronze front edge, light along the back washing the wall. And a plain worktop slab that runs over a washing machine.
+    case 'ledshelf': { const br = plain('#7d654b', .34, .75); b(main, W, H, D - .006, 0, 0, -.003, .001); b(br, W, H, .006, 0, 0, D / 2 - .003, .001); b(glow, W - .04, .005, .012, 0, -.004, -D / 2 + .03, .001); break }
+    case 'slabtop': b(slabMat(it.slab ?? 'marble', it.slabc ?? it.color ?? '#26262a'), W, H, D, 0, 0, 0, .003); break
+    case 'ledstrip': b(plain('#d9d6cf', .5), W, H, D, 0, 0, 0, .002); b(glow, W - .02, .004, D * .6, 0, -.003, 0, .001); break
+    // Everyday plates and bowls in small stacks, as they stand on a shelf.
+    case 'plates': { const clay = [main, sec, main, sec], n = Math.max(2, Math.round(W / .22)); for (let i = 0; i < n; i++) { const x = (i - (n - 1) / 2) * (W / n), r = Math.min(.1, D / 2 - .01) * (i % 2 ? .74 : 1), k = i % 2 ? 4 : 6; for (let j = 0; j < k; j++) { const m = clay[(i + (j > 3 ? 1 : 0)) % 4]; if (i % 2) add(lathe([[0, 0], [r * .42, 0], [r * .8, .022], [r, .052], [r * .96, .052], [r * .74, .026], [0, .01]], `bw${r.toFixed(3)}`), m, x, j * .02); else add(lathe([[0, 0], [r * .6, 0], [r, .013], [r, .016], [r * .62, .006], [0, .006]], `pl${r.toFixed(3)}`), m, x, j * .0085) } } break }
+    case 'dryer': { b(white, W, H, D - .02, 0, 0, -.01, .012); add(new THREE.TorusGeometry(.195, .016, 20, 60), plain('#e3e4e3', .4), 0, H * .46, D / 2 - .018); add(cyl(.185, .185, .022, 48), gloss('#3a3e43'), 0, H * .46, D / 2 - .02, Math.PI / 2); b(metal, .012, .1, .02, .165, H * .46 - .05, D / 2 - .004, .004); b(dark, W * .34, .045, .006, 0, H - .1, D / 2 - .02, .002); add(cyl(.02, .02, .02, 24), metal, W * .32, H - .077, D / 2 - .012, Math.PI / 2); b(plain('#dcdddc', .5), W * .2, .07, .004, -W * .32, H - .112, D / 2 - .02, .002); break }
     case 'washer': { b(white, W, H, D - .02, 0, 0, -.01, .012); add(new THREE.TorusGeometry(.18, .02, 20, 60), plain('#c9ccce', .3, .8), 0, H * .46, D / 2 - .018); add(cyl(.17, .17, .02, 48), gloss('#1b1e22'), 0, H * .46, D / 2 - .02, Math.PI / 2); b(dark, W * .4, .05, .006, W * .15, H - .1, D / 2 - .02, .002); add(cyl(.022, .022, .02, 24), metal, -W * .28, H - .075, D / 2 - .012, Math.PI / 2); break }
     case 'desk': b(main, W, .026, D, 0, H - .026, 0, .006); for (const x of [-1, 1]) { b(sec, .03, .03, D - .08, x * (W / 2 - .06), H - .056, 0); for (const z of [-1, 1]) b(sec, .03, H - .03, .03, x * (W / 2 - .06), 0, z * (D / 2 - .055)); b(sec, .03, .02, D - .1, x * (W / 2 - .06), 0, 0) } b(main, W * .34, .09, D - .12, W * .22, H - .118, 0); break
     case 'task': { for (let i = 0; i < 5; i++) { const a = (i / 5) * 6.283; add(rbox(.028, .025, W / 2 - .03, .01), sec, Math.sin(a) * W / 4.2, .075, Math.cos(a) * W / 4.2, 0, a); add(cyl(.025, .025, .03, 20), dark, Math.sin(a) * (W / 2 - .04), .026, Math.cos(a) * (W / 2 - .04), 0, 0, 1.57) } add(cyl(.02, .025, .34, 20), sec, 0, .25); add(rbox(.48, .07, .47, .032, .012), main, 0, .45, .02); add(rbox(.44, .5, .05, .024, .014), main, 0, .74, -.21, -.1); b(sec, .05, .28, .02, 0, .42, -.255); for (const s of [-1, 1]) { b(dark, .05, .025, .24, s * .27, .65, 0, .01); b(sec, .02, .2, .03, s * .27, .45, -.03) } break }
@@ -416,6 +463,22 @@ export function build(it: Item, pal: Palette, clip?: Pt[]): THREE.Group {
       add(new THREE.CircleGeometry(s * .17, 64), a, -s * .08, H * .62, z); add(new THREE.PlaneGeometry(s * .34, H * .2), k, s * .08, H * .36, z + .0004); add(new THREE.PlaneGeometry(s * .2, H * .12), f, -s * .1, H * .29, z + .0008); break
     }
     case 'pampas': { const vh = H * .42, vr = Math.min(W * .26, vh * .48); add(fluted(vr, vh), plain(it.color ?? '#f1efea', .62)); add(pampas(H * .68, W * .46), surface('linen', it.color2 ?? '#dccba9', { side: THREE.DoubleSide, bump: 0 }), 0, vh * .96).castShadow = true; break }
+    case 'canvas': {
+      // Layers of thick plaster on a board: two soft arches and a low sun, each standing a little proud of the last.
+      const z = -D / 2, t = surface('linen', it.color ?? pal.stone, { rough: .95, bump: 1.6 }), a = surface('linen', it.color3 ?? pal.fabric, { rough: .95, bump: 1.8 }), q = surface('linen', it.color2 ?? pal.accent, { rough: .95, bump: 1.8 }), iw = W - .03, ih = H - .03, s = Math.min(iw, ih)
+      b(sec, W, .014, .035, 0, 0, z + .0175, .002); b(sec, W, .014, .035, 0, H - .014, z + .0175, .002); for (const x of [-1, 1]) b(sec, .014, H, .035, x * (W / 2 - .007), 0, z + .0175, .002); b(t, iw, ih, .018, 0, .015, z + .011, .002)
+      const arch = (w: number, h: number, m: THREE.Material, x: number, dz: number) => { const r = w / 2, S = new THREE.Shape(); S.moveTo(-r, 0); S.lineTo(r, 0); S.lineTo(r, h - r); S.absarc(0, h - r, r, 0, Math.PI, false); S.lineTo(-r, 0); add(new THREE.ExtrudeGeometry(S, { depth: .006, bevelEnabled: true, bevelSize: .002, bevelThickness: .002, bevelSegments: 2, curveSegments: 40 }), m, x, .019, z + .02 + dz) }
+      arch(s * .62, ih * .8, a, -iw * .16, 0); arch(s * .36, ih * .5, q, -iw * .02, .007); add(cyl(s * .12, s * .12, .008, 56), q, iw * .3, ih * .72, z + .024, Math.PI / 2); break
+    }
+    case 'mirrorA': {
+      const r = W / 2 - .012, S = new THREE.Shape(); S.moveTo(-r, .012); S.lineTo(r, .012); S.lineTo(r, H - W / 2); S.absarc(0, H - W / 2, r, 0, Math.PI, false); S.lineTo(-r, .012); add(new THREE.ShapeGeometry(S, 48), mirror(), 0, 0, -D / 2 + .022)
+      const k = `archrim${W},${H}`; let g = geo.get(k); if (!g) { const P = [new THREE.Vector3(-r, .012, 0), new THREE.Vector3(-r, (H - W / 2) / 2, 0)]; for (let i = 0; i <= 24; i++) { const a = Math.PI - i / 24 * Math.PI; P.push(new THREE.Vector3(Math.cos(a) * r, H - W / 2 + Math.sin(a) * r, 0)) } P.push(new THREE.Vector3(r, (H - W / 2) / 2, 0), new THREE.Vector3(r, .012, 0)); g = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(P, false, 'catmullrom', .1), 160, .011, 12); geo.set(k, g) } add(g, sec, 0, 0, -D / 2 + .018); b(sec, W - .004, .022, .022, 0, 0, -D / 2 + .018, .008); break
+    }
+    case 'branch': { const jh = Math.min(.5, H * .3), jr = Math.min(W * .3, jh * .44); add(lathe([[0, 0], ...Array.from({ length: 33 }, (_, i) => { const v = i / 32; return [v < .86 ? .56 + .44 * Math.sin(Math.min(1, v / .5) * Math.PI / 2) - (v > .5 ? .46 * ((v - .5) / .36) ** 2 : 0) : .54 + .05 * ((v - .86) / .14) ** 2, v] as [number, number] }), [.53, 1], [.5, .9], [0, .7]], 'jar'), surface('linen', it.color ?? pal.stone, { rough: .95, bump: 1.2 })).scale.set(jr, jh, jr); const T = branches(H - jh, W * .48); add(T.wood, plain('#6b5543', .9), 0, jh * .93); add(T.leaf, surface('linen', it.color2 ?? '#77835f', { side: THREE.DoubleSide, bump: 0 }), 0, jh * .93); break }
+    case 'bowl': { add(lathe([[0, 0], [.32, 0], [.36, .08], [.72, .3], [1, .62], [.95, .62], [.68, .34], [.3, .14], [0, .12]], 'bowl'), surface('oak', it.color ?? pal.wood, { rough: .8, bump: .6 })).scale.set(W / 2, H, W / 2); for (const [x, z, r, c] of [[-.3, .12, .3, '#8c8f4f'], [.3, .2, .27, '#b9793f'], [.05, -.34, .29, '#9a5a3c'], [.02, .02, .24, '#a3a05c']] as const) { const o = add(new THREE.SphereGeometry(r * W / 2, 28, 20), plain(c, .62), x * W / 2, H * .36 + r * W / 2 + (r < .25 ? .03 : 0), z * W / 2); o.scale.y = .94 } break }
+    case 'jars': for (const [x, r, h] of [[-.34, .13, .95], [.02, .145, .72], [.36, .115, .52]] as const) { const R = Math.min(r * W, D / 2 - .002); add(cyl(R, R * .96, H * h * .86, 44), surface('linen', it.color ?? pal.stone, { rough: .85, bump: .8 }), x * W, H * h * .43); add(cyl(R * 1.02, R * 1.02, H * h * .1, 44), sec, x * W, H * h * .91); add(new THREE.SphereGeometry(R * .22, 18, 12), sec, x * W, H * h) } break
+    case 'cushions': { const q = (m: THREE.Material, w: number, x: number, z: number, rx: number, ry: number, rz: number) => { const o = add(plump(w, w * .95, .17), m, x, w * .47, z, rx, ry); o.rotation.z = rz }; q(surface('linen', it.color ?? '#efe9dd'), Math.min(.48, W * .6), -W / 2 + .24, -.04, -.3, .12, .03); q(surface('wool', it.color2 ?? pal.accent), Math.min(.42, W * .54), W / 2 - .24, .05, -.34, -.2, -.06); break }
+    case 'throw': { const o = add(draped(W, D, H), surface('wool', it.color ?? pal.accent, { side: THREE.DoubleSide, bump: 1.4 })); o.castShadow = true; break }
     case 'bookstack': {
       const c = ['#e9e5dc', '#2b2d30', it.color ?? pal.accent]; let y = 0; for (let i = 0; i < 3; i++) { const w = W * (1 - i * .07), d = D * (1 - i * .05), t = H * [.22, .17, .2][i], g = new THREE.Group(), cv = plain(c[i], .55); G.add(g); g.position.y = y; g.rotation.y = [0, .11, -.09][i]
         for (const [m, a, h, e, x, q] of [[cv, w, .0025, d, 0, 0], [cv, w, .0025, d, 0, t - .0025], [cv, .003, t, d, -w / 2 + .0015, 0], [plain('#f2eee3', .95), w - .008, t - .005, d - .01, 0, .0025]] as [THREE.Material, number, number, number, number, number][]) { const o = b(m, a, h, e, x, q, 0, .0008); o.removeFromParent(); g.add(o) } y += t }
@@ -506,7 +569,7 @@ export function build(it: Item, pal: Palette, clip?: Pt[]): THREE.Group {
         })
       }
       for (const { q, x0, x1, y0, y1 } of cuts) {
-        const w = x1 - x0, h = y1 - y0, x = at(x0, x1), in_ = q.tone === 'wood' ? surface('oak', '#b88f64', { rough: .8, bump: .5 }) : q.tone === 'dark' ? plain('#2f2e2d', .7) : m, S = q.shape, up_ = y1 < H - .001, L = x0 > .001, R = x1 < W - .001, low = y0 > .001
+        const w = x1 - x0, h = y1 - y0, x = at(x0, x1), in_ = q.tone === 'wood' ? surface('oak', it.color2 ?? '#b88f64', { rough: .8, bump: .5 }) : q.tone === 'dark' ? plain('#2f2e2d', .7) : m, S = q.shape, up_ = y1 < H - .001, L = x0 > .001, R = x1 < W - .001, low = y0 > .001
         if (!q.through) { if (it.grain ? q.tone !== 'dark' : q.tone === 'wood') add(plank(W, D, 0, 0, x0, x1, y0, y1, D - .012, -F, true), in_); else b(q.light && !q.tone && !it.grain ? lit(c) : in_, w, h, .012, x, y0, -F + .006, .0005)
           if (q.tone && !S) { const T = .006; if (L) b(in_, T, h, D - .002, x - w / 2 + T / 2, y0, 0, .0005); if (R) b(in_, T, h, D - .002, x + w / 2 - T / 2, y0, 0, .0005); if (up_) prism(in_, x0, x1, y1 - T, y1, .001); if (low) prism(in_, x0, x1, y0, y0 + T, .001) } }
         // Rounded shapes: fill in the corners that have something to grow out of.
@@ -527,10 +590,12 @@ export function build(it: Item, pal: Palette, clip?: Pt[]): THREE.Group {
     case 'builtin': {
       // Full-height, handle-free doors with a timber grip line, and one open bay for display.
       const wh = plain(it.color ?? '#efeeeb', .55), wd = surface(new THREE.Color(it.color2 ?? pal.wood).getHSL({ h: 0, s: 0, l: 0 }).l < .42 ? 'walnut' : 'oak', it.color2 ?? pal.wood, { rough: .8, bump: .5 }), dk = plain('#2a2a2b', .9), wr = wardrobe(it), bay = wr.bay / 100, dw = W - bay, n = wr.doors, cw = dw / n, y1 = .92, end = wr.at === 'right' ? 1 : -1, dc = -end * bay / 2, front = wr.opens !== 'side', side = wr.opens !== 'front', F = D / 2
-      b(wh, W, .08, D - .05, 0, 0, -.025, .001); for (const s of bay ? [-end] : [-1, 1]) b(wh, .018, H - .13, D - .004, s * (W / 2 - .009), .08, 0, .001); if (!it.ajar) b(dk, dw - .04, H - .1, D - .03, dc, .085, -.015, .001); b(wh, W, .05, D, 0, H - .05, 0, .001)
+      b(wh, W, .08, D - .05, 0, 0, -.025, .001); for (const s of bay ? [-end] : [-1, 1]) b(wh, .018, H - .13, D - .004, s * (W / 2 - .009), .08, 0, .001); if (!it.ajar) b(dk, dw - .04, H - .1, D - .05, dc, .085, -.025, .001); b(wh, W, .05, D, 0, H - .05, 0, .001)
       if (it.ajar) { b(wh, dw - .02, H - .12, .012, dc, .08, -F + .008, .001); b(wh, dw - .02, .018, D - .04, dc, .08, -.02, .001); b(wh, dw - .02, .022, D - .04, dc, y1 - .003, -.02, .001); if (bay) b(wh, .018, H - .13, D - .04, dc + end * (dw / 2 - .009), .08, -.02, .001)
         for (let i = 0; i < n; i += 2) { const k = Math.min(2, n - i), x = dc - dw / 2 + cw * (i + k / 2); if (i) b(wh, .018, H - .13, D - .04, x - cw * k / 2, .08, -.02, .001); inside(wh, x, cw * k - .02, .1, y1 - .11, D); inside(wh, x, cw * k - .02, y1 + .02, H - y1 - .07, D, i % 4 ? undefined : 'rail') } }
-      for (let i = 0; i < n; i++) { const x = dc - dw / 2 + cw * (i + .5), from = G.children.length, side = n > 1 && i % 2 ? -1 : 1; b(wh, cw - .004, y1 - .096, .02, x, .084, F - .011, .0015); b(wh, cw - .004, H - y1 - .076, .02, x, y1 + .022, F - .011, .0015); if (it.ajar) swing(from, x - side * cw / 2, F, -side * AJAR) } b(it.vanity ? wh : wd, dw, .016, .018, dc, y1 - .006, F - (it.vanity ? .02 : .014), .002)
+      // Sliding doors: every second one runs on the rail behind, and opens by going behind its neighbour.
+      if (it.sliding) for (let i = 0; i < n; i++) { const back = i % 2, x = dc - dw / 2 + cw * (i + .5) - (it.ajar && back ? cw * .94 : 0), z = F - (back ? .036 : .012), e = back ? 1 : -1; b(wh, cw + .012, H - .138, .022, x, .084, z, .0015); b(wd, .014, H - .138, .024, x + e * (cw / 2 - .001), .084, z + .0005, .001) }
+      else for (let i = 0; i < n; i++) { const x = dc - dw / 2 + cw * (i + .5), from = G.children.length, side = n > 1 && i % 2 ? -1 : 1; b(wh, cw - .004, y1 - .096, .02, x, .084, F - .011, .0015); b(wh, cw - .004, H - y1 - .076, .02, x, y1 + .022, F - .011, .0015); if (it.ajar) swing(from, x - side * cw / 2, F, -side * AJAR) } if (!it.sliding) b(it.vanity ? wh : wd, dw, .016, .018, dc, y1 - .006, F - (it.vanity ? .02 : .014), .002)
       if (bay && it.vanity) {
         // A dressing table: drawer and wood top at sitting height, mirror behind, two shelves above.
         const cx = end * (W / 2 - bay / 2), iw = bay - .036, T = .74; b(wh, .018, H - .05, D, cx - end * (bay / 2 - .009), 0, 0, .001); b(wh, bay - .02, H - .05, .012, cx, 0, -F + .006, .001)
@@ -552,12 +617,15 @@ export function build(it: Item, pal: Palette, clip?: Pt[]): THREE.Group {
       } break
     }
     case 'curtain': {
+      // `span` is the width of each drawn-back side in cm; with `rows` a thin day curtain runs the whole way behind them.
       const m = sheer(it.color ?? pal.stone); add(cyl(.011, .011, W, 16), sec, 0, H - .02, 0, 0, 0, Math.PI / 2)
-      for (const s of [-1, 1]) {
-        const cw = W * .24, g = new THREE.PlaneGeometry(cw, H - .05, 90, 6), p = g.attributes.position
-        for (let i = 0; i < p.count; i++) { const x = p.getX(i), t = .5 - p.getY(i) / H; p.setZ(i, Math.sin((x / cw) * 48) * (.026 + .008 * t) + Math.sin(x * 23) * .008) }
-        g.computeVertexNormals(); const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * cw * 2, uv.getY(i) * H); add(g, m, s * (W / 2 - cw / 2), (H - .05) / 2 + .01)
-      } break
+      const fall = (cw: number, x0: number, z0: number, mt: THREE.Material, deep: number) => {
+        const g = new THREE.PlaneGeometry(cw, H - .05, Math.max(90, Math.round(cw * 110)), 6), p = g.attributes.position, n = it.span ? 64 : 48 / cw
+        for (let i = 0; i < p.count; i++) { const x = p.getX(i), t = .5 - p.getY(i) / H; p.setZ(i, (Math.sin(x * n) * (.026 + .008 * t) + Math.sin(x * 23) * .008) * deep) }
+        g.computeVertexNormals(); const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * cw * 2, uv.getY(i) * H); add(g, mt, x0, (H - .05) / 2 + .01, z0)
+      }
+      const cw = it.span ? Math.min(W / 2, it.span / 100) : W * .24; for (const s of [-1, 1]) fall(cw, s * (W / 2 - cw / 2), it.rows ? .03 : 0, m, 1)
+      if (it.rows) fall(W, 0, -.03, voile('#f4f2ee'), .2); break
     }
     case 'ac': b(white, W, H, D, 0, 0, 0, .035); b(dark, W - .1, .008, .05, 0, .012, D / 2 - .05, .002); break
     case 'stairs': { const n = Math.max(3, Math.round(it.h / 17)); for (let i = 0; i < n; i++) { b(main, W, .03, D / n + .025, 0, (H * (i + 1)) / n - .03, D / 2 - (D * (i + .5)) / n, .004); b(sec, W - .01, H / n - .03, .015, 0, (H * i) / n, D / 2 - (D * i) / n - .008) } break }

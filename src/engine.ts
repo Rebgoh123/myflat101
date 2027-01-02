@@ -19,7 +19,7 @@ import { assetUrl } from './files'
 import { panes } from './walls'
 import { FILM } from './denoise'
 import { grains, meter, plainly, room, baked, develops } from './bounce'
-import { away, Still } from './still'
+import { away, idle, Still } from './still'
 import { Fine } from './fine'
 import { PHONE, SMALL } from './tap'
 import Outlook from './outlook.worker?worker&inline'
@@ -40,7 +40,9 @@ type Spot = { s: number; x: number; y: number; yaw: number }
 const near = (p: Pt, e: { a: Pt; b: Pt }, r: number) => { const x = e.b.x - e.a.x, y = e.b.y - e.a.y, n = x * x + y * y, t = n ? Math.min(1, Math.max(0, ((p.x - e.a.x) * x + (p.y - e.a.y) * y) / n)) : 0, u = p.x - e.a.x - t * x, v = p.y - e.a.y - t * y; return u * u + v * v < r * r }
 /** Half the width of a photo, as an angle. */
 const HALF = 38 * Math.PI / 180
-const SPOTS = new WeakMap<object, Map<string, Spot[]>>()
+const SPOTS = new WeakMap<object, Map<string, Spot[]>>(), STAND = new WeakMap<object, Spot>()
+/** How much an open view matters when choosing where a walk begins. */
+const WIDE = 5, EYE = 1.45
 export const TONE = THREE.NeutralToneMapping
 /** How high a wall is left standing, in cm, when it is in the way of the view. */
 const LOW = 90
@@ -97,7 +99,7 @@ export class Engine {
     })
     RectAreaLightUniformsLib.init(); for (let i = 0; i < 4; i++) { const l = new THREE.RectAreaLight('#fbfaf6', 0, 1, 1); l.visible = false; this.panes.push(l); s.parent!.add(l) }
     { const b = this.beam; b.castShadow = true; b.shadow.mapSize.set(1024, 1024); b.shadow.camera.near = .3; b.shadow.bias = -.0006; b.shadow.normalBias = .02; b.visible = false; this.scene.add(b, b.target) }
-    onTexture(() => { this.relit = true; this.mirrored = ''; this.wake() }); onModelLoaded(m => { this.sets++; for (const [id, e] of this.items) if (DEF[e.it.kind].model === m || SIM[e.it.kind] === m) { this.drop(e.g); this.items.delete(id) } if (this.doc) { this.syncItems(); if (this.only) this.show() } })
+    onTexture(() => { this.relit = true; this.mirrored = ''; this.forget(); this.wake() }); onModelLoaded(m => { this.sets++; for (const [id, e] of this.items) if (DEF[e.it.kind].model === m || SIM[e.it.kind] === m) { this.drop(e.g); this.items.delete(id) } if (this.doc) { this.syncItems(); if (this.only) this.show() } })
     this.sizes = new ResizeObserver(() => this.resize()); this.sizes.observe(el); this.resize(); this.bind(); this.light(); this.loop(0)
   }
   sizes: ResizeObserver
@@ -209,7 +211,7 @@ export class Engine {
     if (o.kind === 'gap') return
     if (o.kind === 'half') { add(roleMat('wood', pal.wood), w, .03, t + .03, x, y + .015, 0); if (o.glass) { const fr = plain('#2c2e31', .45, .5), n = Math.max(1, Math.round(w / .8)), s = .03, H = h - .03; for (const z of [y + .03 + s / 2, y + h - s / 2]) add(fr, w, s, .04, x, z, 0); for (let i = 0; i <= n; i++) add(fr, s, H, .04, x - w / 2 + s / 2 + (w - s) * i / n, y + .03 + H / 2, 0); add(glass(), w - s, H - s * 2, .008, x, y + .03 + H / 2, 0) } return }
     if (o.kind === 'door') {
-      const fr = roleMat('wood', o.color ?? pal.door), d = t + .02
+      const fr = o.smooth ? plain(o.color ?? pal.door, .55) : roleMat('wood', o.color ?? pal.door), d = t + .02
       for (const s of [-1, 1]) add(fr, .035, h, d, x + s * (w / 2 - .0175), y + h / 2, 0); add(fr, w, .035, d, x, y + h - .0175, 0)
       const P = new THREE.Group(), hs = o.hinge ? 1 : -1, fs = o.flip ? -1 : 1, lw = w - .076
       P.position.set(x + hs * (w / 2 - .037), y, fs * (t / 2 - (o.shut || o.closed ? .03 : .01))); P.rotation.y = o.shut || o.closed ? 0 : hs * fs * 1.36
@@ -248,7 +250,7 @@ export class Engine {
     const lip = Math.min(.05, z.drop * .0035); for (const e of z.lights) { slab({ x: e.a.x + e.n.x * .4, y: e.a.y + e.n.y * .4 }, { x: e.b.x + e.n.x * .4, y: e.b.y + e.n.y * .4 }, .021 + lip, .012, at - .001); const back = { x: e.n.x * 4, y: e.n.y * 4 }; slab({ x: e.a.x + back.x, y: e.a.y + back.y }, { x: e.b.x + back.x, y: e.b.y + back.y }, .008, .012, at + .02, glow) }
     if (!z.lights.length) return; const hole = z.areas[0].hole, reach = [95, 70, 45, 25].find(d => !hole || inset(hole, d)) ?? 15, far = hole && inset(hole, reach), P: number[] = [], U: number[] = [], top = y + H / 100 - .016
     z.lights.forEach((e, i) => { const n = z.lights.length, c = far ? far[(i + 1) % n] : { x: e.b.x - e.n.x * reach, y: e.b.y - e.n.y * reach }, d = far ? far[i] : { x: e.a.x - e.n.x * reach, y: e.a.y - e.n.y * reach }; for (const [p, t] of [[e.a, 1], [e.b, 1], [c, 0], [e.a, 1], [c, 0], [d, 0]] as const) { P.push(p.x / 100, top, p.y / 100); U.push(.5, t) } })
-    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); const m = new THREE.Mesh(geo, wash()); m.userData = { own: 1, wash: 1 }; this.ceilings.add(m)
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(P.map((_, i) => i % 3 === 1 ? -1 : 0), 3)); const m = new THREE.Mesh(geo, wash()); m.userData = { own: 1, wash: 1 }; this.ceilings.add(m)
   }
   syncItems() {
     const live = new Set<string>(); let ch = false
@@ -306,7 +308,8 @@ export class Engine {
     const eye = { x: this.pos.x * 100, y: this.pos.z * 100 }, f = this.graph.faces.find(f => inside(eye, f.poly)) ?? this.inRoom; if (!this.relit && f === this.inRoom) return
     this.relit = false; this.inRoom = f; const real = baked.vol.value && this.litFor === this.here() ? 1 : 0; baked.on.value = real; this.placeLamps(); for (const l of [...this.panes, this.beam, ...this.lamps]) l.visible = !real
     // The same room in the same light as last time: its reflections are still there.
-    const same = `${this.content()}|${f ? f.label.x + ',' + f.label.y : ''}|${real ? baked.vol.value!.uuid : ''}`; if (real && same === this.mirrored && this.cube?.out) { (glow as THREE.MeshStandardMaterial).emissiveIntensity = 2.6; this.scene.environment = this.cube.out.texture; this.scene.environmentIntensity = lerp(.82, .9, this.night()); room.on.value = f ? 1 : 0; if (!this.film.film.value) this.gain = this.goal = this.film.ev.value; this.film.film.value = 1; this.expose(); this.wake(2); return } this.mirrored = same
+    const same = `${this.content()}|${f ? f.label.x + ',' + f.label.y : ''}|${real ? baked.vol.value!.uuid : ''}`; const kept = real ? this.glints.get(same) : undefined
+    if (kept) { this.glints.delete(same); this.glints.set(same, kept); this.mirrored = same; (glow as THREE.MeshStandardMaterial).emissiveIntensity = 2.6; this.scene.environment = kept.out.texture; this.scene.environmentIntensity = lerp(.82, .9, this.night()); room.lo.value.copy(kept.lo); room.hi.value.copy(kept.hi); room.eye.value.copy(kept.eye); room.on.value = f ? 1 : 0; this.film.bal.value.copy(kept.bal); this.goal = kept.ev; if (!this.film.film.value) this.gain = kept.ev; this.film.film.value = 1; this.expose(); this.wake(2); return } this.mirrored = same
     const n = this.night(), W = this.windows(f), mine = W.filter(w => w.same), use = (mine.length ? mine : W.sort((a, b) => a.d - b.d).slice(0, 1)).slice(0, 4)
     this.panes.forEach((l, i) => { const w = use[i]; l.intensity = w ? (w.same ? 2.2 : .7) * (1 - n) : 0; if (w) { l.position.copy(w.l.position); l.quaternion.copy(w.l.quaternion); l.width = w.l.width; l.height = w.l.height } })
     // A room with a good window of its own is a little warmer and brighter.
@@ -321,10 +324,15 @@ export class Engine {
     this.scene.environment = this.env; this.scene.environmentIntensity = day
     const box = f ? extent(f.poly) : null; room.on.value = 0; room.eye.value.copy(c.position); if (box) { const H = this.doc.levels[this.level].height / 100; room.lo.value.set(box.x0 / 100, this.y0, box.y0 / 100); room.hi.value.set(box.x1 / 100, this.y0 + H, box.y1 / 100) }
     // Twice, so light that has already bounced once bounces again.
-    for (let i = 0; i < 2; i++) { room.on.value = i && box ? 1 : 0; c.update(this.renderer, this.scene); const o = p.fromCubemap(t.texture); this.cube!.out?.dispose(); this.cube!.out = o; this.scene.environment = o.texture; this.scene.environmentIntensity = lerp(.82, .9, n) }
-    room.on.value = box ? 1 : 0; const was = this.film.film.value; this.film.film.value = real; if (real) { const d = develops(this.renderer, t, 1 - n); this.film.bal.value.copy(d.bal); this.goal = d.ev; if (!was) this.gain = d.ev } else { if (was) this.gain = 1; this.goal = clamp(Math.pow(lerp(sunny ? .64 : .52, .3, n) / meter(this.renderer, t), .6), lerp(.85, .35, n), 2.8) } this.expose(); this.wake(4)
+    for (let i = 0; i < 2; i++) { room.on.value = i && box ? 1 : 0; c.update(this.renderer, this.scene); const o = p.fromCubemap(t.texture); const last = this.cube!.out; this.cube!.out = o; this.drops(last); this.scene.environment = o.texture; this.scene.environmentIntensity = lerp(.82, .9, n) }
+    room.on.value = box ? 1 : 0; const was = this.film.film.value; this.film.film.value = real; if (real) { const d = develops(this.renderer, t, 1 - n); this.film.bal.value.copy(d.bal); this.goal = d.ev; if (!was) this.gain = d.ev
+      const mark = same.slice(0, same.indexOf('|', this.content().length)); for (const [k, g] of this.glints) if (!k.startsWith(mark) || this.glints.size > 11) { this.glints.delete(k); this.drops(g.out) } this.glints.set(same, { out: this.cube!.out!, lo: room.lo.value.clone(), hi: room.hi.value.clone(), eye: room.eye.value.clone(), bal: d.bal.clone(), ev: d.ev }) } else { if (was) this.gain = 1; this.goal = clamp(Math.pow(lerp(sunny ? .64 : .52, .3, n) / meter(this.renderer, t), .6), lerp(.85, .35, n), 2.8) } this.expose(); this.wake(4)
     hide.forEach((o, i) => { o.visible = vis[i] })
   }
+  /** What shines back in each room already visited, so going through a door again costs nothing. */
+  glints = new Map<string, { out: THREE.WebGLRenderTarget; lo: THREE.Vector3; hi: THREE.Vector3; eye: THREE.Vector3; bal: THREE.Vector3; ev: number }>()
+  private drops(o?: THREE.WebGLRenderTarget) { if (o && o !== this.cube?.out && ![...this.glints.values()].some(g => g.out === o)) o.dispose() }
+  private forget() { const all = [...this.glints.values()]; this.glints.clear(); all.forEach(g => this.drops(g.out)) }
   mirrored = ''
   mirror() { if (!this.cube) { const t = new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }); this.cube = { t, c: new THREE.CubeCamera(.05, 60, t), p: new THREE.PMREMGenerator(this.renderer) } } return this.cube! }
   /** Every window as a panel of light, and whether it belongs to the area being looked at. */
@@ -345,7 +353,7 @@ export class Engine {
   placeLamps() {
     const l = [...this.items.values()].filter(e => DEF[e.it.kind].lamp && e.level === this.level).sort((a, b) => DEF[b.it.kind].lamp! - DEF[a.it.kind].lamp!)
     const on = this.night()
-    this.lamps.forEach((p, i) => { const e = l[i]; if (!e) { p.intensity = 0; return } const k = e.it.kind; p.position.copy(e.g.position); p.position.y += k === 'ceiling' ? -.18 : k === 'fan' || k === 'barlight' ? -.06 : k === 'pendant' || k === 'pendantD' ? .15 : k === 'floorlamp' ? e.it.h / 100 - .12 : k === 'floorlampT' ? e.it.h / 100 - .3 : .3; p.intensity = on * DEF[k].lamp! * 7 })
+    this.lamps.forEach((p, i) => { const e = l[i]; if (!e) { p.intensity = 0; return } const k = e.it.kind; p.position.copy(e.g.position); p.position.y += k === 'ceiling' ? -.18 : k === 'fan' || k === 'barlight' ? -.06 : k === 'pendant' || k === 'pendantD' ? .15 : k === 'floorlamp' || k === 'lampP' || k === 'lampM' ? e.it.h / 100 - .12 : k === 'floorlampT' ? e.it.h / 100 - .3 : .3; p.intensity = on * DEF[k].lamp! * 7 })
     // Hidden ceiling lights share whatever lamps are left over.
     let k = l.length; if (this.doc) for (const f of this.graph.faces) { const z = k < this.lamps.length && lowered(this.graph, f, this.doc.levels[this.level].height); if (!z || !z.lights.length) continue; const p = this.lamps[k++], q = z.areas[0].hole ? f.label : { x: (z.lights[0].a.x + z.lights[0].b.x) / 2 - z.lights[0].n.x * 30, y: (z.lights[0].a.y + z.lights[0].b.y) / 2 - z.lights[0].n.y * 30 }; p.position.set(q.x / 100, this.y0 + this.doc.levels[this.level].height / 100 - .35, q.y / 100); p.intensity = on * 5 }
     ;(wash() as THREE.MeshBasicMaterial).opacity = lerp(.16, .95, on)
@@ -393,7 +401,7 @@ export class Engine {
   }
   setMode(m: 'orbit' | 'walk') {
     if (m === this.mode) return
-    this.mode = m; this.keys.clear(); this.orbit.enabled = m === 'orbit'; this.camera.fov = m === 'walk' ? this.camera.aspect < 1 ? 88 : 76 : 38; this.camera.near = m === 'walk' ? .04 : .1; this.camera.updateProjectionMatrix()
+    this.mode = m; this.keys.clear(); this.orbit.enabled = m === 'orbit'; this.camera.fov = m === 'walk' ? this.camera.aspect < 1 ? 94 : 82 : 38; this.camera.near = m === 'walk' ? .04 : .1; this.camera.updateProjectionMatrix()
     this.path = []; this.showSpot(null); if (m === 'walk') { (document.activeElement as HTMLElement | null)?.blur?.(); this.enter(this.graph.faces.find(f => f.room && f.room.id === this.focusId)) } else this.frame()
     if (m === 'orbit') { this.unveil(); this.quick() }
     if (m === 'walk' && this.real?.key === this.content()) this.real.keep = true
@@ -406,12 +414,12 @@ export class Engine {
   /** Walks in where a photographer would stand: the same clear corner that photos use, at eye height. */
   enter(face?: Graph['faces'][number]) {
     const f = face ?? this.first(); if (!f) return this.jump({ x: 0, y: 0 })
-    const best = this.picks(f).find(p => !this.blocked(p.x / 100, p.y / 100)); if (!best) return this.jump(f.label); this.jump(best, best.yaw); this.pitch = -.12
+    const best = this.begins(f); if (!best) return this.jump(f.label); this.jump(best, best.yaw); this.pitch = -.07
   }
   /** Stands at a point, facing the longest clear view. */
   jump(p: Pt, yaw?: number) {
     this.path = []
-    this.pos.set(p.x / 100, this.y0 + 1.55, p.y / 100); this.pitch = -.06
+    this.pos.set(p.x / 100, this.y0 + EYE, p.y / 100); this.pitch = -.06
     if (yaw === undefined) { let best = -1; for (let i = 0; i < 24; i++) { const a = (i / 24) * Math.PI * 2, dx = -Math.sin(a), dy = -Math.cos(a); let r = 0; while (r < 1200 && !this.solids.some(e => project({ x: p.x + dx * r, y: p.y + dy * r }, e.a, e.b).d < 14)) r += 10; if (r > best) { best = r; this.yaw = a } } } else this.yaw = yaw
     this.wake(4); this.hooks.walk({ x: p.x, y: p.y, yaw: this.yaw })
   }
@@ -420,7 +428,7 @@ export class Engine {
     return this.solids.some(e => { const r = project(p, e.a, e.b); if (r.d > e.wall.t / 2 + 18) return false; const at = e.from + r.t * (e.to - e.from); return !L.openings.some(o => o.wall === e.wall.id && o.sill < 20 && Math.abs(at - o.at) < o.w / 2 - 14) })
   }
   // ---------- click to walk
-  path: Pt[] = []; spot?: THREE.Mesh
+  path: Pt[] = []; spot?: THREE.Mesh; /** Once somebody turns while walking to a place, their own view is kept until they arrive. */ free = false
   /** A route through the doorways to the closest reachable place, on a 15 cm grid. */
   route(to: Pt): Pt[] {
     const b = bounds(this.doc.levels[this.level]), G = 15, X = Math.ceil((b.x1 - b.x0) / G) + 1, Y = Math.ceil((b.y1 - b.y0) / G) + 1, at = (i: number): Pt => ({ x: b.x0 + (i % X) * G, y: b.y0 + Math.floor(i / X) * G }), cell = (p: Pt) => clamp(Math.round((p.y - b.y0) / G), 0, Y - 1) * X + clamp(Math.round((p.x - b.x0) / G), 0, X - 1)
@@ -438,7 +446,9 @@ export class Engine {
   /** Tells whether a point is on top of furniture. */
   solid() { const R = this.doc.levels[this.level].items.filter(i => i.elev < 60 && i.h > 25 && !DEF[i.kind].flat).map(i => ({ i, c: Math.cos((i.rot * Math.PI) / 180), s: Math.sin((i.rot * Math.PI) / 180) })); return (p: Pt, pad = 12) => R.some(({ i, c, s }) => { const x = p.x - i.x, y = p.y - i.y; return Math.abs(x * c + y * s) < i.w / 2 + pad && Math.abs(y * c - x * s) < i.d / 2 + pad && !((i.cuts || i.leaves) && gapAt(i, x * c + y * s, pad)) }) }
   doorway(p: Pt) { return this.solids.some(e => { const r = project(p, e.a, e.b), at = e.from + r.t * (e.to - e.from); return r.d < e.wall.t / 2 + 18 && this.doc.levels[this.level].openings.some(o => o.wall === e.wall.id && o.sill < 20 && Math.abs(at - o.at) < o.w / 2) }) }
-  walkTo(p: Pt) { this.path = this.route(p); this.wake(4); return this.path.length > 0 }
+  /** Looks closer or wider. It never gets in the way of turning. */
+  zoomBy(k: number) { this.camera.fov = clamp(this.camera.fov * k, 35, 100); this.camera.updateProjectionMatrix(); this.wake() }
+  walkTo(p: Pt) { this.path = this.route(p); this.free = false; this.wake(4); return this.path.length > 0 }
   /** Where a click in the walking view lands on the floor, a little short of whatever was clicked. */
   ground2(cx: number, cy: number): Pt | null {
     this.aim(cx, cy); const h = this.ray.intersectObjects([this.shell, this.things], true).find(h => (h.object as THREE.Mesh).isMesh && (h.object as THREE.Mesh).material !== glass()); if (!h) return null
@@ -451,25 +461,28 @@ export class Engine {
   /** How far into its stride a walk or turn is, 0 to 1, so nothing starts with a jerk. */
   stride = 0; swing = 0
   /** A slow viewing pace: about a metre a second, and never turning faster than the eye can follow. */
+  /** The little map follows along, but is never drawn more than once per picture. */
+  told = true; tell() { this.told = false }
   step(dt: number) {
     const k = this.keys, f = (k.has('w') || k.has('arrowup') ? 1 : 0) - (k.has('s') || k.has('arrowdown') ? 1 : 0), s = (k.has('d') ? 1 : 0) - (k.has('a') ? 1 : 0), t = (k.has('arrowleft') ? 1 : 0) - (k.has('arrowright') ? 1 : 0)
     this.swing = t ? Math.min(1, this.swing + dt * 4) : 0; this.stride = f || s || this.path.length ? Math.min(1, this.stride + dt * 2.5) : 0
-    if (t) { this.yaw += t * dt * .85 * this.swing; this.wake() }
+    if (t) { this.yaw += t * dt * .85 * this.swing; this.free = true; this.wake(); this.tell() }
     if (f || s) this.path = []
     else if (this.path.length) {
       let ease = 1; const here = { x: this.pos.x * 100, y: this.pos.z * 100 }, q0 = this.path[0], far = this.path.reduce((n, p, i) => n + dist(i ? this.path[i - 1] : here, p), 0)
-      if (far > 25 && !t) { const want = Math.atan2(-(q0.x - here.x), -(q0.y - here.y)), e = Math.atan2(Math.sin(want - this.yaw), Math.cos(want - this.yaw)); this.yaw += clamp(e * 2.2, -.95, .95) * dt; ease = clamp(1.15 - Math.abs(e) / 1.4, .2, 1) }
+      if (far > 25 && !this.free) { const want = Math.atan2(-(q0.x - here.x), -(q0.y - here.y)), e = Math.atan2(Math.sin(want - this.yaw), Math.cos(want - this.yaw)); this.yaw += clamp(e * 2.2, -.95, .95) * dt; ease = clamp(1.15 - Math.abs(e) / 1.4, .2, 1) }
       let left = 105 * dt * this.stride * ease * clamp(far / 50, .3, 1)
       while (left > 0 && this.path.length) { const q = this.path[0], d = dist(here, q); if (d <= left) { here.x = q.x; here.y = q.y; left -= d; this.path.shift() } else { here.x += ((q.x - here.x) / d) * left; here.y += ((q.y - here.y) / d) * left; left = 0 } }
-      this.pos.x = here.x / 100; this.pos.z = here.y / 100; this.wake(); this.hooks.walk({ x: here.x, y: here.y, yaw: this.yaw })
+      this.pos.x = here.x / 100; this.pos.z = here.y / 100; this.wake(); this.tell()
     }
     if (f || s) {
       const v = (k.has('shift') ? 2 : .95) * this.stride * dt / Math.hypot(f, s), dx = (-Math.sin(this.yaw) * f + Math.cos(this.yaw) * s) * v, dz = (-Math.cos(this.yaw) * f - Math.sin(this.yaw) * s) * v
       const stuck = this.blocked(this.pos.x, this.pos.z)
       if (stuck || !this.blocked(this.pos.x + dx, this.pos.z)) this.pos.x += dx; if (stuck || !this.blocked(this.pos.x, this.pos.z + dz)) this.pos.z += dz
-      this.wake(); this.hooks.walk({ x: this.pos.x * 100, y: this.pos.z * 100, yaw: this.yaw })
+      this.wake(); this.tell()
     }
     this.camera.position.copy(this.pos); this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ')
+    if (!this.told) { this.told = true; this.hooks.walk({ x: this.pos.x * 100, y: this.pos.z * 100, yaw: this.yaw }) }
   }
   /** The on-screen buttons and arrow keys in the 3D view. */
   turn(dt: number) {
@@ -574,7 +587,7 @@ export class Engine {
     else if (this.quality < 1) { if (++this.still > 12) { this.quality = 1; this.slow = 0; this.weak = true; this.resize() } } // sharp again once you stop
     else if (++this.still > 5 && this.fine < (this.weak ? 10 : 24)) this.refine()
     else if (this.still === 75 && this.mode === 'orbit' && !this.weak) { if (away()) this.still = 60; else void this.ahead() }
-    else if (this.still === 32 && this.mode === 'walk' && !this.weak) if (away()) this.still = 31; else { this.real ??= new Still(this); void this.real.start() }
+    else if (this.still === 32 && this.mode === 'walk' && !this.weak) if (away()) this.still = 31; else { this.real ??= new Still(this); void this.scoutAll(); void this.real.start() }
   }
   // ---------- pointer
   /** Set while something is about to be placed, so the fit can be shown under the mouse. */
@@ -595,10 +608,12 @@ export class Engine {
   bind() {
     const c = this.renderer.domElement; let d: { x: number; y: number; id?: string; off?: Pt; go?: boolean; look?: boolean; slab?: Pt; lift?: number } | null = null
     const on = (t: EventTarget, n: string, f: (e: any) => void, o?: AddEventListenerOptions) => { t.addEventListener(n, f, o); this.cleanup.push(() => t.removeEventListener(n, f, o)) }
+    // Fingers on the view itself. One that holds a button elsewhere does not count, so somebody can press Forward and look around.
+    const held = new Map<number, Pt>(), mid = () => { const v = [...held.values()]; return { x: v.reduce((n, p) => n + p.x, 0) / v.length, y: v.reduce((n, p) => n + p.y, 0) / v.length, r: v.length > 1 ? dist(v[0], v[1]) : 0 } }
     on(c, 'pointerdown', (e: PointerEvent) => {
-      if (this.busy) return; c.focus()
-      // A second finger pinches. It never taps or drags a thing.
-      if (!e.isPrimary) { if (this.mode === 'walk' || d?.go && (d.id || d.slab)) return; if (d) d = { x: d.x, y: d.y, go: true }; this.orbit.enabled = this.mode === 'orbit'; return }
+      if (this.busy) return; c.focus(); held.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      // A second finger pinches. It never taps or drags a thing. Inside, two fingers turn and zoom at once.
+      if (held.size > 1) { if (this.mode === 'walk') { c.setPointerCapture(e.pointerId); const m = mid(); d = { x: m.x, y: m.y, look: true, go: true }; return } if (d?.go && (d.id || d.slab)) return; if (d) d = { x: d.x, y: d.y, go: true }; this.orbit.enabled = this.mode === 'orbit'; return }
       d = { x: e.clientX, y: e.clientY }
       if (this.mode === 'walk') { d.look = true; d.go = false; c.setPointerCapture(e.pointerId); return }
       if (e.button) return; const h = this.pick(e.clientX, e.clientY), it = h?.type === 'item' ? this.items.get(h.id) : null
@@ -609,17 +624,20 @@ export class Engine {
     on(c, 'pointermove', (e: PointerEvent) => {
       if (!d && this.mode === 'walk') { if (e.target === c && !this.path.length && e.pointerType === 'mouse' && e.timeStamp - this.hovered > 40) { this.hovered = e.timeStamp; this.showSpot(this.ground2(e.clientX, e.clientY)) } return }
       if (!d) { if (this.mode === 'orbit' && this.wantHover && e.target === c && !e.buttons && e.pointerType === 'mouse' && e.timeStamp - this.hovered > 40) { this.hovered = e.timeStamp; this.hooks.hover(this.pick(e.clientX, e.clientY)) } return }
-      if (d.look) { if (!d.go) { if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 5) return; d.go = true; this.showSpot(null) } const k = .0042; this.yaw += (e.clientX - d.x) * k; this.pitch = clamp(this.pitch + (e.clientY - d.y) * k, -1.3, 1.3); d.x = e.clientX; d.y = e.clientY; this.wake(); this.hooks.walk({ x: this.pos.x * 100, y: this.pos.z * 100, yaw: this.yaw }); return }
+      if (d.look) { const was = held.get(e.pointerId); if (!was) return; const r = mid().r; was.x = e.clientX; was.y = e.clientY; const m = mid(); if (r > 20 && m.r > 20) this.zoomBy(r / m.r)
+        if (!d.go) { if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 5) return; d.go = true; this.showSpot(null) } const k = .0042 * this.camera.fov / 82; this.yaw += (m.x - d.x) * k; this.pitch = clamp(this.pitch + (m.y - d.y) * k, -1.3, 1.3); d.x = m.x; d.y = m.y; this.free = true; this.wake(); this.tell(); return }
       if (!d.go && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) { d.go = true; if (d.slab) this.hooks.slideStart(); else if (d.id && d.id === this.sel) this.hooks.dragStart() }
       if (d.go && d.slab) { const p = this.floorPoint(e.clientX, e.clientY, d.lift); if (p) this.hooks.slide({ x: p.x - d.slab.x, y: p.y - d.slab.y }); return }
       if (d.go && d.id && d.id === this.sel && !this.orbit.enabled) { const p = this.floorPoint(e.clientX, e.clientY); if (p) this.hooks.drag(d.id, { x: p.x + d.off!.x, y: p.y + d.off!.y }) }
     })
+    on(window, 'pointercancel', (e: PointerEvent) => { if (!held.delete(e.pointerId)) return; if (held.size && d?.look) { const m = mid(); d.x = m.x; d.y = m.y; return } if (d?.go && d.slab) this.hooks.slideEnd(); else if (d?.go && d.id && !this.orbit.enabled) this.hooks.dragEnd(); d = null; this.orbit.enabled = this.mode === 'orbit' })
     on(window, 'pointerup', (e: PointerEvent) => {
-      if (!d) return; const q = d; d = null; if (q.look) { if (!q.go && e.target === c) { const p = this.ground2(e.clientX, e.clientY); if (p && this.walkTo(p)) this.showSpot(this.path[this.path.length - 1]); else this.hooks.lost() } return }
+      const mine = held.delete(e.pointerId); if (held.size && d?.look) { const m = mid(); d.x = m.x; d.y = m.y; return }
+      if (!d || !mine) return; const q = d; d = null; if (q.look) { if (!q.go && e.target === c) { const p = this.ground2(e.clientX, e.clientY); if (p && this.walkTo(p)) this.showSpot(this.path[this.path.length - 1]); else this.hooks.lost() } return }
       if (!q.go && e.target === c) this.hooks.select(this.pick(e.clientX, e.clientY)); else if (q.slab) { if (q.go) this.hooks.slideEnd() } else if (q.id && !this.orbit.enabled) this.hooks.dragEnd()
       this.orbit.enabled = this.mode === 'orbit'
     })
-    on(c, 'wheel', (e: WheelEvent) => { if (this.mode === 'walk') { e.preventDefault(); this.camera.fov = clamp(this.camera.fov + e.deltaY * .03, 35, 92); this.camera.updateProjectionMatrix(); this.wake() } }, { passive: false })
+    on(c, 'wheel', (e: WheelEvent) => { if (this.mode === 'walk') { e.preventDefault(); this.zoomBy(Math.exp(clamp(e.deltaY, -60, 60) * .0012)) } }, { passive: false })
     const typing = (e: KeyboardEvent) => /INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName) && !/range|checkbox/.test((e.target as HTMLInputElement).type)
     on(window, 'keydown', (e: KeyboardEvent) => { const k = e.key.toLowerCase(); if (this.mode === 'walk' && !typing(e) && !e.metaKey && !e.ctrlKey && ['w', 'a', 's', 'd', 'shift', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) { e.preventDefault(); this.keys.add(k) } else if (this.mode === 'orbit' && !this.sel && !this.busy && !/INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName) && !e.metaKey && !e.ctrlKey && k.startsWith('arrow') && !document.querySelector('dialog[open]')) { e.preventDefault(); this.keys.add(k) } })
     if (PHONE) on(document, 'visibilitychange', () => { if (document.hidden) this.dim() })
@@ -682,7 +700,7 @@ export class Engine {
     // Once for the sky's reflections and once for the room's own, since those come as differently sized pictures.
     const m = this.mirror(); m.out ??= m.p.fromCubemap(m.t.texture); const envs = [m.out.texture, this.env ?? null], n = parts.length
     for (let i = 0; i < n * 2 && !gone();) { const t = performance.now(), was = all.map(l => l.visible), env = this.scene.environment; all.forEach(l => { l.visible = false }); r.setRenderTarget(this.composer.readBuffer)
-      try { while (i < n * 2 && performance.now() - t < 7) { this.scene.environment = envs[i < n ? 0 : 1]; wait.push(r.compileAsync(parts[i++ % n], this.camera, this.scene).catch(() => {})) } } finally { this.scene.environment = env; r.setRenderTarget(null); all.forEach((l, k) => { l.visible = was[k] }) } await new Promise(q => setTimeout(q, 6)) }
+      try { while (i < n * 2 && performance.now() - t < 7) { this.scene.environment = envs[i < n ? 0 : 1]; const made = r.compile(parts[i++ % n], this.camera, this.scene); wait.push((async () => { /* A surface that has gone in the meantime counts as done, so this always ends. */ for (let k = 0; k < 500 && !gone() && [...made].some(m => (r.properties.get(m) as { currentProgram?: { isReady(): boolean } }).currentProgram?.isReady() === false); k++) await new Promise(q => setTimeout(q, 10)) })()) } } finally { this.scene.environment = env; r.setRenderTarget(null); all.forEach((l, k) => { l.visible = was[k] }) } await new Promise(q => setTimeout(q, 6)) }
     await Promise.all(wait)
   }
   /** Changes whenever the home, the floor or the hour does, but not with the way it is looked at. */
@@ -694,12 +712,17 @@ export class Engine {
     try { return f() } finally { this.mode = 'orbit'; this.shine(false); for (const [o, v] of old.reverse()) o.visible = v }
   }
   /** While the home is only being looked at from above, the walk is got ready: where to stand, and the light. Then going in is instant. */
+  /** The other rooms follow while nothing else happens, so going to any of them is instant too. Moving the view only makes it wait. */
+  private looking?: Doc; private async scoutAll() {
+    const d = this.doc; if (this.looking === d) return; this.looking = d; const gone = () => this.disposed || this.doc !== d, calm = async () => { while (!gone() && (this.dirty > 0 || this.still < 34 || this.busy || away())) await new Promise(q => setTimeout(q, 120)) }
+    for (const f of this.graph.faces) { await calm(); if (gone()) return; if (f.room) await this.scout(f, gone) }
+  }
   async ahead() {
     const d = this.doc, gone = () => this.disposed || this.doc !== d || this.mode !== 'orbit' || this.dirty > 0, f = this.graph.faces.find(f => f.room && f.room.id === this.focusId) ?? this.first(); if (!f) return
-    await this.scout(f, gone); if (gone() || PHONE) return; this.away = this.last; this.real ??= new Still(this); await this.real.start(true); if (gone() || this.litDoc !== d || this.litFor !== this.here()) return
-    if (this.mirrored.startsWith(this.content() + '|')) return
+    await this.scout(f, gone); if (gone()) return; if (!PHONE) { this.away = this.last; this.real ??= new Still(this); await this.real.start(true); if (gone() || this.litDoc !== d || this.litFor !== this.here()) return }
+    void this.scoutAll(); if (this.mirrored.startsWith(this.content() + '|')) return; if (PHONE) { while (!gone() && idle() < 900) await new Promise(q => setTimeout(q, 120)); if (gone()) return }
     // The first room's reflections too, seen from where the walk will begin.
-    const at = this.pos.clone(), p = this.picks(f)[0]; if (p) this.pos.set(p.x / 100, this.y0 + 1.55, p.y / 100)
+    const at = this.pos.clone(), p = this.begins(f); if (p) this.pos.set(p.x / 100, this.y0 + EYE, p.y / 100)
     this.within(() => { this.relit = true; this.relight() }); this.pos.copy(at); this.quick(); room.on.value = 0; this.scene.environment = this.env ?? null; this.scene.environmentIntensity = lerp(1.22, .15, this.night())
   }
   unveil() { this.veil?.remove(); this.veil = undefined }
@@ -713,6 +736,7 @@ export class Engine {
       if (i.kind === 'ceiling') scene.add(panel(x, y - .02, z, .4, .4, 4.2)); else if (i.kind === 'fan') scene.add(panel(x, y - .03, z, .2, .2, 3.4))
       else if (i.kind === 'barlight') { const l = panel(x, y - .004, z, i.w / 100, .03, 3); l.rotateZ((-i.rot * Math.PI) / 180); scene.add(l) }
       else if (i.kind === 'bells') { const n = Math.max(1, Math.round(i.w / 32)), a = i.rot * Math.PI / 180; for (let k = 0; k < n; k++) { const u = (k - (n - 1) / 2) * Math.min(.3, (i.w / 100 - .12) / Math.max(1, n - 1)); scene.add(panel(x + Math.cos(a) * u, y + .03, z + Math.sin(a) * u, .13, .13, 1.1)) } }
+      else if (i.kind === 'lantern' || i.kind === 'globes' || i.kind === 'disc') scene.add(panel(x, y - .02, z, .34, .34, 2.8)); else if (i.kind === 'lampP' || i.kind === 'lampM') scene.add(panel(x, y + h - .18, z, .3, .3, 1))
       else if (i.kind === 'pendant' || i.kind === 'pendantD') scene.add(panel(x, y - .02, z, .24, .24, 2.6))
       else if (i.kind === 'floorlamp') { const q = y + h - .27; scene.add(panel(x, q - .01, z, .3, .3, .8), panel(x, q + .27, z, .24, .24, 1.1, true)) }
       else if (i.kind === 'floorlampT') { const a = i.rot * Math.PI / 180, W = i.w / 35, D = i.d / 25, T = i.h / 167; for (const [u, v, q] of [[.14, .06, 1.52], [-.14, .05, 1.19]]) scene.add(panel(x + Math.cos(a) * u * W - Math.sin(a) * v * D, y + q * T, z + Math.sin(a) * u * W + Math.cos(a) * v * D, .1, .1, .8)) }
@@ -727,9 +751,11 @@ export class Engine {
     this.path = []; this.pos.set(best.x / 100, this.y0 + 1.2, best.y / 100); this.yaw = best.yaw; this.pitch = 0; this.camera.aspect = 1.5; this.camera.fov = 2 * Math.atan(Math.tan(half) / 1.5) * 180 / Math.PI; this.camera.updateProjectionMatrix(); this.step(0); this.wake(4); return picks.length
   }
   /** The best places to stand in a room, worked out once until the home changes. */
+  /** Where a walk into this room begins. */
+  private begins(f: Graph['faces'][number]) { const p = this.picks(f), s = STAND.get(p); return [...s ? [s] : [], ...p].find(p => !this.blocked(p.x / 100, p.y / 100)) }
   private picks(f: Graph['faces'][number]) { const L = this.doc.levels[this.level], known = SPOTS.get(L) ?? SPOTS.set(L, new Map()).get(L)!, id = f.room?.id ?? ''; let p = known.get(id); if (!p) { const g = this.spots(f, HALF); let n = g.next(); while (!n.done) n = g.next(); p = n.value; if (id) known.set(id, p) } return p }
   /** Finds them a little at a time, before anybody asks. */
-  private async scout(f: Graph['faces'][number], gone: () => boolean) { const L = this.doc.levels[this.level], id = f.room?.id ?? '', known = SPOTS.get(L) ?? SPOTS.set(L, new Map()).get(L)!; if (!id || known.has(id)) return; const g = this.spots(f, HALF); let t = performance.now(); for (;;) { const n = g.next(); if (n.done) { known.set(id, n.value); return } if (performance.now() - t > 7) { await new Promise(q => setTimeout(q, 4)); if (gone()) return; t = performance.now() } } }
+  private async scout(f: Graph['faces'][number], gone: () => boolean) { const L = this.doc.levels[this.level], id = f.room?.id ?? '', known = SPOTS.get(L) ?? SPOTS.set(L, new Map()).get(L)!; if (!id || known.has(id)) return; const g = this.spots(f, HALF); let t = performance.now(); for (;;) { const n = g.next(); if (n.done) { known.set(id, n.value); return } if (performance.now() - t > 7) { do await new Promise(q => setTimeout(q, 4)); while (!gone() && this.dirty > 0); if (gone()) return; t = performance.now() } } }
   private *spots(f: Graph['faces'][number], half: number): Generator<undefined, Spot[]> {
     const L = this.doc.levels[this.level], things = this.solid(), W = this.solids, xs = f.poly.map(p => p.x), ys = f.poly.map(p => p.y), wide = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys))
     const clear = (a: Pt, b: Pt, upto = .92) => { const n = Math.max(2, Math.ceil(dist(a, b) / 12)); for (let i = 1; i < n * upto; i++) { const p = { x: a.x + (b.x - a.x) * i / n, y: a.y + (b.y - a.y) * i / n }; if (W.some(e => near(p, e, 5))) return false } return true }
@@ -740,12 +766,14 @@ export class Engine {
     // So does a door standing open.
     const leaves = L.openings.filter(o => o.kind === 'door' && !o.shut && !o.closed).flatMap(o => { const w = L.walls.find(w => w.id === o.wall); if (!w) return []; const n = dist(w.a, w.b) || 1, ux = (w.b.x - w.a.x) / n, uy = (w.b.y - w.a.y) / n, hs = o.hinge ? 1 : -1, fs = o.flip ? -1 : 1, l = o.w - 7.6, q = o.at + hs * (o.w / 2 - 3.7), a = { x: w.a.x + ux * q - uy * fs * w.t / 2, y: w.a.y + uy * q + ux * fs * w.t / 2 }; return [{ a, b: { x: a.x + (-ux * hs * .21 - uy * fs * .98) * l, y: a.y + (-uy * hs * .21 + ux * fs * .98) * l } }] })
     const ajar = (p: Pt, near: typeof leaves) => near.some(l => project(p, l.a, l.b).d < 8)
-    const all: { s: number; x: number; y: number; yaw: number }[] = [], step = wide > 350 ? 25 : 15
+    const all: { s: number; w: number; x: number; y: number; yaw: number }[] = [], step = wide > 350 ? 25 : 15
     for (let x = Math.min(...xs) + 20; x < Math.max(...xs); x += step) for (let y = Math.min(...ys) + 20; y < Math.max(...ys); y += step) {
       const p = { x, y }; if (!inside(p, f.poly) || W.some(e => project(p, e.a, e.b).d < e.wall.t / 2 + 22) || things(p, 10)) continue
       const by2 = leaves.map(l => ({ l, d: project(p, l.a, l.b).d })); if (by2.some(o => o.d < 40)) continue; const L2 = by2.filter(o => o.d < 170).map(o => o.l)
       const by = W.map(e => ({ e, d: project(p, e.a, e.b).d })), W7 = by.filter(o => o.d < 712).map(o => o.e), W3 = by.filter(o => o.d < 262 + o.e.wall.t / 2).map(o => o.e), W2 = by.filter(o => o.d < 150 + o.e.wall.t / 2).map(o => o.e)
       const see = its.map(i => ({ i, d: dist(p, i.p), a: Math.atan2(-(i.p.x - x), -(i.p.y - y)) })).map(o => ({ ...o, ok: clear(p, o.i.p, .8) })), sw = wins.map(q => ({ d: dist(p, q), a: Math.atan2(-(q.x - x), -(q.y - y)), ok: clear(p, q, .85) }))
+      // How far it is to something that blocks the view, all the way round. Walking sees much wider than a photo, so its edges count too.
+      const free = Array.from({ length: 32 }, (_, k) => { const e = { x: -Math.sin(k * Math.PI / 16), y: -Math.cos(k * Math.PI / 16) }; let t = 0; while (t < 260) { const q = { x: x + e.x * t, y: y + e.y * t }; if (tall(q) || leaves.length && ajar(q, leaves) || W3.some(g => near(q, g, g.wall.t / 2 + 2))) break; t += 20 } return Math.min(1, t / 260) })
       for (let k = 0; k < 32; k++) {
         const yaw = k * Math.PI / 16, off = (a: number) => Math.abs(Math.atan2(Math.sin(a - yaw), Math.cos(a - yaw))); let s = 0
         for (const o of see) { const a = off(o.a); if (!o.ok || a > half * 1.05) continue; if (o.d < o.i.r + 60) { s -= o.i.tall ? 9 : 2.5; continue } s += o.i.v * (a < half * .7 ? 1 : .55) * Math.min(1, o.d / 200) }
@@ -755,13 +783,14 @@ export class Engine {
         for (let q = -3; q <= 3; q++) { const a = yaw + q * half * .3, e = { x: -Math.sin(a), y: -Math.cos(a) }; let t = 0; while (t < 160 && !tall({ x: x + e.x * t, y: y + e.y * t }) && !(L2.length && ajar({ x: x + e.x * t, y: y + e.y * t }, L2)) && !W2.some(g => near({ x: x + e.x * t, y: y + e.y * t }, g, g.wall.t / 2 + 2))) t += 20; if (t < 160) s -= (160 - t) / 28 }
         // So does a long bare wall with nothing standing against it.
         for (let q = -4; q <= 4; q++) { const a = yaw + q * half * .24, e = { x: -Math.sin(a), y: -Math.cos(a) }; if (see.some(o => o.ok && o.d > o.i.r && Math.abs(Math.atan2(Math.sin(o.a - a), Math.cos(o.a - a))) < Math.atan2(o.i.r, o.d) + .05) || sw.some(o => o.ok && Math.abs(Math.atan2(Math.sin(o.a - a), Math.cos(o.a - a))) < .3)) continue; let t = 0; while (t < 280 && !W3.some(g => near({ x: x + e.x * t, y: y + e.y * t }, g, g.wall.t / 2 + 6))) t += 35; if (t < 280) s -= 1 }
-        all.push({ s, x, y, yaw })
+        let shut = 0; for (let q = -5; q <= 5; q++) shut += (1 - free[(k + q + 32) % 32]) * (Math.abs(q) === 5 ? .6 : 1); all.push({ s, w: s - shut * WIDE, x, y, yaw })
       }
       yield
     }
     // The best view, then ones that look properly different.
-    all.sort((a, b) => b.s - a.s); const picks: Spot[] = []; for (const c of all) { if (picks.length > 3 || picks.length && c.s < all[0].s - 14) break; if (picks.every(q => dist(q, c) > 160 || Math.abs(Math.atan2(Math.sin(q.yaw - c.yaw), Math.cos(q.yaw - c.yaw))) > .75)) picks.push(c) }
-    return picks
+    let stand: Spot | undefined, top = -1e9; for (const c of all) if (c.w > top) { top = c.w; stand = c }
+        all.sort((a, b) => b.s - a.s); const picks: Spot[] = []; for (const c of all) { if (picks.length > 3 || picks.length && c.s < all[0].s - 14) break; if (picks.every(q => dist(q, c) > 160 || Math.abs(Math.atan2(Math.sin(q.yaw - c.yaw), Math.cos(q.yaw - c.yaw))) > .75)) picks.push(c) }
+    if (stand) STAND.set(picks, stand); return picks
   }
   /** Stands at the most open spot of a room, at eye height, for a view all the way round. */
   openSpot(id: string, away?: Pt): { x: number; y: number; yaw: number } | undefined {

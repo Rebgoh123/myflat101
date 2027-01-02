@@ -82,3 +82,23 @@ export function pampas(h: number, spread: number) {
     for (let i = 0; i < 230; i++) { const v = .42 + .58 * Math.pow(rnd(), .85), o = at(v), t = at(Math.min(1.02, v + .03)).sub(at(v - .03)).normalize(), q = rnd() * 6.283, sd2 = new THREE.Vector3(Math.cos(q), .1, Math.sin(q)), L = (.032 + .03 * rnd()) * (1.15 - Math.abs(v - .68) * 1.5), d = t.multiplyScalar(.85).addScaledVector(sd2, .55).normalize(), m = o.clone().addScaledVector(d, L * .6), e = o.clone().addScaledVector(d, L); e.y -= L * .28; strip(o, m, e, .0011) }
   } return finish(k, pos, uv, ix)
 }
+
+/** Cut olive branches: a few bending stems with narrow leaves set along them in pairs. Origin is the mouth of the jar. */
+export function branches(h: number, spread: number) {
+  const k = ['branches', h, spread].join(), W = cache.get(k + 'w'), F = cache.get(k + 'l'); if (W && F) return { wood: W, leaf: F }
+  let sd = 11; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647, V = THREE.Vector3, wp: number[] = [], wu: number[] = [], wi: number[] = [], lp: number[] = [], lu: number[] = [], li: number[] = []
+  const stem = (P: THREE.Vector3[], r: number) => { const g = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(P), 14, r, 5), o = wp.length / 3, p = g.attributes.position; for (let i = 0; i < p.count; i++) { wp.push(p.getX(i), p.getY(i), p.getZ(i)); wu.push(0, 0) } for (const i of g.index!.array) wi.push(o + i) }
+  const leaf = (at: THREE.Vector3, d: THREE.Vector3, L: number) => { const s = new V(rnd() - .5, rnd() * .4, rnd() - .5).cross(d).normalize().multiplyScalar(L * .15), up = d.clone().cross(s).normalize().multiplyScalar(L * .05), o = lp.length / 3; for (const [t, w, c] of [[0, 0, 0], [.3, .85, 1], [.62, .8, 1], [1, 0, -1]] as const) for (const e of w ? [-1, 1] : [0]) { const q = at.clone().addScaledVector(d, L * t).addScaledVector(s, e * w).addScaledVector(up, c); lp.push(q.x, q.y, q.z); lu.push(e * .01, t * .05) } li.push(o, o + 1, o + 2, o + 1, o + 3, o + 2, o + 2, o + 3, o + 4, o + 3, o + 5, o + 4) }
+  for (let p = 0; p < 7; p++) {
+    const a = p * 2.4 + rnd() * .6, out = spread * (.35 + .65 * ((p * 4) % 7) / 6), H = h * (.68 + .32 * rnd()), P = Array.from({ length: 6 }, (_, i) => { const v = i / 5; return new V(Math.cos(a + v * .5) * out * v ** 1.5 + (rnd() - .5) * .03 * v, H * (v - .12 * v ** 3) - .05 * (1 - v), Math.sin(a + v * .5) * out * v ** 1.5 + (rnd() - .5) * .03 * v) }), C = new THREE.CatmullRomCurve3(P); stem(P, .0042)
+    const dress = (c: THREE.Curve<THREE.Vector3>, n: number, from: number) => { for (let i = 0; i < n; i++) { const v = from + (1 - from) * i / (n - 1), at = c.getPoint(v), t = c.getTangent(v), q = i * 1.9 + rnd(), side = new V(Math.cos(q), .15, Math.sin(q)); for (const e of [1, -1]) leaf(at, t.clone().multiplyScalar(.75).addScaledVector(side, e).normalize(), .05 + .025 * rnd()) } }
+    dress(C, 16, .35); for (let j = 0; j < 4; j++) { const v = .4 + j * .14, at = C.getPoint(v), q = a + (j % 2 ? 1.3 : -1.3) + rnd() * .5, l = h * (.24 - .035 * j), T = [at, at.clone().add(new V(Math.cos(q) * l * .5, l * .42, Math.sin(q) * l * .5)), at.clone().add(new V(Math.cos(q) * l * .9, l * .62, Math.sin(q) * l * .9))]; for (const t of T) { const R = Math.hypot(t.x, t.z); if (R > spread) { t.x *= spread / R; t.z *= spread / R } } stem(T, .0022); dress(new THREE.CatmullRomCurve3(T), 9, .2) }
+  } return { wood: finish(k + 'w', wp, wu, wi), leaf: finish(k + 'l', lp, lu, li) }
+}
+/** A blanket laid over a seat and down its front, `d` deep and hanging `h`. The top is at `h`. */
+export function draped(w: number, d: number, h: number) {
+  const k = ['draped', w, d, h].join(), hit = cache.get(k); if (hit) return hit; const N = 36, M = 60, r = .05, top = d - r, bend = r * Math.PI / 2, all = top + bend + h - r, pos: number[] = [], uv: number[] = [], ix: number[] = []
+  for (let j = 0; j <= M; j++) { const s = all * j / M, hang = Math.max(0, (s - top) / (all - top)), b = Math.min(1, Math.max(0, (s - top) / bend)) * Math.PI / 2, y = h - r + Math.cos(b) * r - Math.max(0, s - top - bend), z = -d / 2 + Math.min(s, top) + Math.sin(b) * r; for (let i = 0; i <= N; i++) { const u = i / N, x = (u - .5) * w, f = Math.sin(u * 15 + s * 3) * .006 * (.35 + hang * 1.3) + Math.sin(u * 7 - s * 5) * .004, lift = .008 + Math.abs(f); pos.push(x + Math.sin(s * 8 + u) * .006, y + Math.cos(b) * lift, z + Math.sin(b) * lift); uv.push(x, s) } }
+  for (let j = 0; j < M; j++) for (let i = 0; i < N; i++) { const a = j * (N + 1) + i, b = a + N + 1; ix.push(a, b, a + 1, a + 1, b, b + 1) }
+  return finish(k, pos, uv, ix)
+}

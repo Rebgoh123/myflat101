@@ -6,10 +6,9 @@ import { tap } from './tap'
 
 /** What the tour points at, in order. Kept short, so people finish it. */
 const STOPS: [find: string, title: string, text: string][] = [
-  ['.panel .dos', 'Start here', 'Walk inside, or try another layout or theme. Click one and watch your home change.'],
+  ['.tabs4', 'Four simple steps', 'Pick a layout, pick a theme, change the details, then see it. Go back to any of them whenever you like.'],
   ['.stage', 'Click anything to change it', 'Click a wall, a door or a piece of furniture. Drag to turn your home around.'],
   ['.stagehead .seg', 'Three ways to look', '2D is your floor plan. 3D is from above. Walk inside puts you in the rooms.'],
-  ['[data-tour=custom]', 'Want to change more?', 'Customise has walls, carpentry, ceilings, colours and furniture.'],
   ['[aria-label=Undo]', 'You cannot break anything', 'Undo takes back your last change. Your home is saved by itself.'],
 ]
 const SEEN = 'pf-tour', seen = () => { try { return !!localStorage.getItem(SEEN) } catch { return false } }

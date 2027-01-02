@@ -3,7 +3,7 @@ import { analyse, faceAt, type Pt } from './model'
 import { useStore } from './store'
 
 /** Which question the left side is asking. */
-export type At = 'home' | 'theme' | 'wall' | 'newwall' | 'carp' | 'shape' | 'place' | 'ceil' | 'ceil2' | 'paint' | 'floor' | 'walls' | 'onewall' | 'joinery' | 'doors' | 'furn' | 'furn2' | 'more' | 'done' | 'want' | 'want2' | 'fit'
+export type At = 'home' | 'theme' | 'wall' | 'newwall' | 'carp' | 'shape' | 'place' | 'ceil' | 'ceil2' | 'paint' | 'floor' | 'walls' | 'onewall' | 'joinery' | 'doors' | 'furn' | 'furn2' | 'more' | 'done' | 'fit'
 export type Build = 'wardrobe' | 'tvwall' | 'cabinet' | 'boxup' | 'conceal'
 export type Curve = 'left' | 'right' | 'both'
 export type Gap = { a: Pt; b: Pt; t: number; /** Something stands at this end to build against. */ held: [boolean, boolean] }
@@ -13,9 +13,9 @@ export const useFlow = create<Flow>(() => ({ at: 'home', hist: [], room: null, s
 /** Opens or closes the list of things to change. */
 export const customise = (more: boolean) => { useFlow.setState({ more }); try { localStorage.setItem('pf-more', more ? '1' : '0') } catch { /* private window */ } }
 /** Screens that wait for a click on the plan or in 3D. */
-export const WAITS: Partial<Record<At, string>> = { wall: 'Click a green wall', place: 'Click where it goes', ceil: 'Click a room', furn: 'Click a room', want: 'Click a room', onewall: 'Click the wall to change' }
+export const WAITS: Partial<Record<At, string>> = { wall: 'Click a green wall', place: 'Click where it goes', ceil: 'Click a room', furn: 'Click a room', onewall: 'Click the wall to change' }
 /** What the picture shows when a screen opens, so the thing being asked about is always in view. */
-const VIEW: Partial<Record<At, 'plan' | '3d'>> = { wall: 'plan', newwall: 'plan', place: 'plan', ceil: 'plan', furn: 'plan', want: 'plan', fit: 'plan', onewall: '3d', floor: '3d', walls: '3d', joinery: '3d', doors: '3d', furn2: '3d', theme: '3d', want2: '3d' }
+const VIEW: Partial<Record<At, 'plan' | '3d'>> = { wall: 'plan', newwall: 'plan', place: 'plan', ceil: 'plan', furn: 'plan', fit: 'plan', onewall: '3d', floor: '3d', walls: '3d', joinery: '3d', doors: '3d', furn2: '3d', theme: '3d' }
 /** Set when a screen switched to the plan by itself, so leaving it can switch back. */
 let lent = false
 /** The time of day before the ceiling screen, so looking at hidden lights does not leave the home in the dark. */

@@ -62,7 +62,7 @@ function doors(L: Level, parts: Rect[]) {
 export type Verdict = { state: 'ok' | 'tight' | 'no'; /** The reasons, most important first. */ why: string[]; tips: string[]; rooms: Room[] }
 const cm = (n: number) => Math.round(n) + ' cm', cap = (t: string) => t[0].toUpperCase() + t.slice(1)
 /** Room to walk past, or to sit down at a table. A coffee table belongs close to a sofa. */
-const CLOSE = ['coffee', 'coffeeR', 'coffeeW', 'coffeeT', 'side', 'sideR', 'sideA', 'ottoman', 'tray'], TABLE = ['table', 'tableR', 'tableS', 'tableC', 'tableF'], SEAT = ['chair', 'chairR', 'chairW', 'chairD', 'chairY', 'bench', 'stool', 'task', 'taskC', 'swivel']
+const CLOSE = ['coffee', 'coffeeR', 'coffeeW', 'coffeeT', 'drum', 'side', 'sideR', 'sideA', 'ottoman', 'tray'], TABLE = ['table', 'tableR', 'tableS', 'tableC', 'tableF'], SEAT = ['chair', 'chairR', 'chairW', 'chairD', 'chairY', 'bench', 'stool', 'task', 'taskC', 'swivel']
 /** A chair pushed in under its table. */
 const tucked = (a: Item, b: Item) => SEAT.includes(a.kind) && (TABLE.includes(b.kind) || b.kind === 'desk' || b.kind === 'deskW')
 export function judge(L: Level, g: Graph, it: Item): Verdict {

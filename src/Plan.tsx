@@ -3,7 +3,7 @@ import { placeOn, plans } from './Steps'
 import { onWall } from './carpentry'
 import { runs } from './faces'
 import { arcs, plan as make2d, sane, SHUT } from './make'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from './store'
 import { bends, stick } from './carpentry'
 import { resize, wardrobe, bounds, clamp, clearSides, clipped, dist, overlap, extent, faceAt, lowered, metres, OPENING, project, roomFloor, spans, type Span, snapToWalls, uid, type Graph, type Item, type Level, type OpeningKind, type Pt, type Wall } from './model'
@@ -18,7 +18,10 @@ import { isOuter, along as at, clash, fit, join, LEAST, panes, part, runAt, move
 
 const m = (cm: number) => (cm / 100).toFixed(2)
 /** Architectural top-view symbols. Local origin is the item's centre; its back is at -d/2. */
-export function Symbol({ it }: { it: Pick<Item, 'kind' | 'w' | 'd'> & Partial<Item> }) {
+type Drawn = Pick<Item, 'kind' | 'w' | 'd'> & Partial<Item>
+/** Drawn again only when the piece itself changes. Where it stands is set around it, so moving one costs nothing here. */
+const alike = ({ it: a }: { it: Drawn }, { it: b }: { it: Drawn }) => a === b || [...new Set([...Object.keys(a), ...Object.keys(b)])].every(k => k === 'x' || k === 'y' || a[k as keyof Drawn] === b[k as keyof Drawn])
+export const Symbol = memo(function Symbol({ it }: { it: Drawn }) {
   const { w, d, kind: k } = it, X = -w / 2, Y = -d / 2
   const R = (x: number, y: number, a: number, b: number, r = 2) => <rect x={x} y={y} width={Math.max(0, a)} height={Math.max(0, b)} rx={r} />
   if ((k === 'made' || k === 'boxup') && it.curve) { const [l, r] = k === 'made' ? arcs({ w, d, h: it.h ?? 80, curve: it.curve, bend: it.bend }, sane(it.make)) : bends({ w, d, curve: it.curve, bend: it.bend, oval: it.oval }), rd = Math.min(r, d), ld = Math.min(l, d), outline = <path d={`M${X} ${Y}h${w}v${d - rd}${r ? `a${r} ${rd} 0 0 1 ${-r} ${rd}` : ''}h${-(w - l - r)}${l ? `a${l} ${ld} 0 0 1 ${-l} ${-ld}` : ''}z`} />
@@ -30,7 +33,7 @@ export function Symbol({ it }: { it: Pick<Item, 'kind' | 'w' | 'd'> & Partial<It
   if (k === 'sofaL') { const b = Math.min(95, d * .58), c = (w - 30) / 3; return <g transform={it.side === 'left' ? 'scale(-1 1)' : undefined}><path d={`M${X} ${Y}h${w}v${d}h${-(c + 15)}v${-(d - b)}h${-(w - c - 15)}z`} />{R(X + 15, Y + 20, c, b - 22, 5)}{R(X + 15 + c, Y + 20, c, b - 22, 5)}{R(X + 15 + 2 * c, Y + 20, c, d - 22, 5)}</g> }
   if (k === 'sofaC') { const b = d * .315, c = w * .392; return <g transform={it.side === 'left' ? 'scale(-1 1)' : undefined}><path d={`M${X} ${Y}h${w}v${d}h${-c}v${-(d - b)}h${-(w - c)}z`} /><path d={`M${X + 14} ${Y + b}V${Y + 22}H${-X - 22}V${-Y - 14}h${22 - c}M${-X - c} ${Y + b}h${c - 22}M${-X - c} ${Y + b + (d - b - 14) / 2}h${c - 22}`} fill="none" /></g> }
   if (k.startsWith('bed')) return <>{body}{k === 'bedS' ? R(-28, Y + 14, 56, 36, 7) : <>{R(-w / 4 - w * .2, Y + 14, w * .4, 36, 7)}{R(w / 4 - w * .2, Y + 14, w * .4, 36, 7)}</>}<path d={`M${X} ${Y + 66}h${w}`} /></>
-  if (['tableR', 'coffeeR', 'coffeeT', 'pendantD', 'tablelampC', 'rugR', 'stool', 'pendant', 'ceiling', 'floorlamp', 'tablelamp', 'vase', 'pampas', 'tray'].includes(k)) return <><ellipse rx={w / 2} ry={d / 2} />{DEF[k].lamp && <path d={`M${X * .6} 0H${-X * .6}M0 ${Y * .6}V${-Y * .6}`} />}</>
+  if (['tableR', 'coffeeR', 'coffeeT', 'drum', 'pendantD', 'tablelampC', 'rugR', 'stool', 'pendant', 'ceiling', 'floorlamp', 'tablelamp', 'vase', 'pampas', 'branch', 'bowl', 'tray'].includes(k)) return <><ellipse rx={w / 2} ry={d / 2} />{DEF[k].lamp && <path d={`M${X * .6} 0H${-X * .6}M0 ${Y * .6}V${-Y * .6}`} />}</>
   if (k === 'chair' || k === 'armchair' || k === 'armchairW' || k === 'lounge' || k === 'task' || k === 'taskC' || k === 'chairD' || k === 'chairW') return <>{body}{R(X + 3, Y + 1, w - 6, d * .18, 3)}</>
   if (k === 'db') return <>{body}<path d={`M${X} ${-Y - 5}h${w}`} /><text className="mark" y={Math.min(6, d * .2)} textAnchor="middle" fontSize={Math.min(17, d * .62)} fontWeight={700} stroke="none" fill="#3b3e46" transform={it.rot === 180 ? 'rotate(180)' : undefined}>DB</text></>
   if (k === 'toilet') return <>{R(X, Y, w, 18, 3)}<ellipse cy={9} rx={w * .45} ry={d / 2 - 10} /></>
@@ -46,7 +49,7 @@ export function Symbol({ it }: { it: Pick<Item, 'kind' | 'w' | 'd'> & Partial<It
   if (k === 'stairs') return <>{body}<path d={Array.from({ length: 13 }, (_, i) => `M${X} ${Y + (d * (i + 1)) / 14}h${w}`).join('') + `M0 ${-Y - 8}V${Y + 8}m-8 9l8 -9l8 9`} /></>
   if (k.startsWith('plant')) return <>{Array.from({ length: 7 }, (_, i) => <ellipse key={i} cx={0} cy={-d * .25} rx={w * .11} ry={d * .24} transform={`rotate(${i * 51.4})`} />)}<circle r={w * .12} /></>
   return body
-}
+}, alike)
 export const FLOOR_TINT = (c: string) => `color-mix(in srgb, ${c} 26%, white)`
 
 export default function Plan({ level, graph, onWalker }: { level: Level; graph: Graph; onWalker?: (p: Pt) => void }) {

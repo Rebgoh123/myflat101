@@ -10,7 +10,7 @@ const solid = (i: Item) => !DEF[i.kind].flat && DEF[i.kind].lamp !== 1
 const start = (id: string) => STARTS.find(s => s.id === id)!
 export const hides = (i: Item) => !!i.make?.cols.some(c => c.cells.some(k => k.is === 'hidden'))
 /** Colours that go with the theme's own cabinets. */
-const looks = (p: Palette, t?: Theme) => ({ color: t?.dress.tvunit?.color ?? p.wood, color2: '#2a2a2b', color3: t?.dress.builtin?.color ?? '#efeeeb' })
+export const looks = (p: Palette, t?: Theme) => ({ color: t?.dress.tvunit?.color ?? p.wood, color2: '#2a2a2b', color3: t?.dress.builtin?.color ?? '#efeeeb', ...(t?.dress.tvunit?.grain === false ? { grain: false as const } : {}) })
 const front = (r: Rect, d: number): Rect => { const a = r.rot * Math.PI / 180; return { ...r, w: r.w - 4, x: r.x - Math.sin(a) * (r.d / 2 + d / 2 + 1), y: r.y + Math.cos(a) * (r.d / 2 + d / 2 + 1), d } }
 const roomBefore = (L: Level, f: Face, r: Rect, d: number) => { const q = front(r, d); return corners(q, -1).every(p => inside(p, f.poly)) && !L.items.some(i => solid(i) && i.elev < 100 && overlap(i, q)) }
 
@@ -30,7 +30,7 @@ export function tvWall(L: Level, f: Face, items: Item[], p: Palette, t?: Theme):
   const on = (i: Item) => i !== tv && (i.kind === 'tv' || i.elev > 5 && i.elev <= tv.h + 2) && overlap(i, tv), rest = items.filter(i => i !== tv && !on(i)), S = start('tvwall'), T = { ...L, items: [...L.items, ...rest] }
   for (let w = 320; w >= 230; w -= 10) {
     const size = { w, d: 40, h: L.height - 1 }, r = clearSpot(T, f, { x: 0, y: 0, rot: 0, elev: 0, kind: 'made', ...size }, r => r.rot === tv.rot && dist(r, tv) < 60 && roomBefore(T, f, r, 60) ? dist(r, tv) : Infinity); if (!r) continue
-    const side = (w - 180) / 2, make: Make = structuredClone(S.make); make.cols[0].w = make.cols[2].w = side; make.name = 'TV wall'
+    const side = (w - 180) / 2, make: Make = structuredClone(S.make); make.cols[0].w = make.cols[2].w = side; for (const c of make.cols) for (const k of c.cells) if (k.is === 'open') { k.is = 'door'; k.n = 1 } /* closed, so no dust */ make.name = 'TV wall'
     return [...rest, { id: uid(), kind: 'made', elev: 0, ...size, ...r, make, ...looks(p, t), auto: true } as Item]
   }
   return items
