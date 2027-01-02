@@ -108,5 +108,5 @@ export function Doors({ it, up, at, pick, behind }: { behind: [number, number][]
 /** The quick choices for furniture made of sections; the rest is in its design. */
 export function OwnDoors({ it, up }: { it: Item; up: Up }) {
   const m = sane(it.make), P = plan(m, it).boxes; if (!P.some(b => SHUT(b.is) && b.is !== 'hidden')) return null
-  return <><Opener it={it} up={up} what="its doors and drawers" /><h3>Handles</h3><div className="chips">{([['bar', 'Bars'], ['knob', 'Knobs'], ['none', 'None']] as const).map(([k, n]) => <button key={k} aria-pressed={m.pull === k} onClick={() => up(i => { i.make = { ...sane(i.make), pull: k } })}>{n}</button>)}</div></>
+  return <><Opener it={it} up={up} what="its doors and drawers" /><h3>Handles</h3><div className="chips">{([['line', 'Slim line'], ['none', 'None'], ['bar', 'Bars'], ['knob', 'Knobs']] as const).map(([k, n]) => <button key={k} aria-pressed={m.pull === k} onClick={() => up(i => { i.make = { ...sane(i.make), pull: k } })}>{n}</button>)}</div></>
 }

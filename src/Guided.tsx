@@ -1,41 +1,63 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as I from 'lucide-react'
-import { customise, useFlow } from './flow'
+import { Modal } from './App'
+import { customise, home, useFlow } from './flow'
 import { useStore } from './store'
 import { tap } from './tap'
 
-/** What the tour points at, in order. Kept short, so people finish it. */
-const STOPS: [find: string, title: string, text: string][] = [
-  ['.tabs4', 'Four simple steps', 'Pick a layout, pick a theme, change the details, then see it. Go back to any of them whenever you like.'],
-  ['.stage', 'Click anything to change it', 'Click a wall, a door or a piece of furniture. Drag to turn your home around.'],
-  ['.stagehead .seg', 'Three ways to look', '2D is your floor plan. 3D is from above. Walk inside puts you in the rooms.'],
-  ['[aria-label=Undo]', 'You cannot break anything', 'Undo takes back your last change. Your home is saved by itself.'],
-]
-const SEEN = 'pf-tour', seen = () => { try { return !!localStorage.getItem(SEEN) } catch { return false } }
-/** Shows somebody around, from the ready screen. */
-export const showAround = () => { const s = useStore.getState(); s.set({ sel: null, panel: 'do', view: '3d', focus: null, toast: '' }); customise(false); useFlow.setState({ at: 'home', hist: [], room: null, tour: 0 }) }
-/** Points at one thing at a time and says what it is for. Starts by itself once, the first time a home is ready. */
-export function Guided() {
-  const { at, more, tour, fresh } = useFlow(), panel = useStore(s => s.panel), view = useStore(s => s.view), items = useStore(s => s.doc!.levels[s.level].items.some(i => !i.lock)), [box, setBox] = useState<DOMRect | null>(null), card = useRef<HTMLDivElement>(null), [tall, setTall] = useState(190), was = useRef<HTMLElement | null>(null)
-  const ready = at === 'home' && !more && !fresh && panel === 'do' && view === '3d' && items, stop = tour === undefined ? undefined : STOPS[tour]
-  useEffect(() => { if (!ready || tour !== undefined || seen()) return; const t = setInterval(() => { if (!document.querySelector('dialog[open]')) showAround() }, 900); return () => clearInterval(t) }, [ready, tour])
-  const end = () => { useFlow.setState({ tour: undefined }); try { localStorage.setItem(SEEN, '1') } catch { /* private window */ } was.current?.focus?.() }
-  const move = (k: number) => { if (tour === undefined) return; if (tour + k >= STOPS.length) end(); else useFlow.setState({ tour: Math.max(0, tour + k) }) }
-  useLayoutEffect(() => { if (!stop) { setBox(null); return }
-    const measure = () => { const e = document.querySelector(stop[0]); e?.scrollIntoView({ block: 'nearest' }); setBox(e?.getBoundingClientRect() ?? null); if (card.current) setTall(card.current.offsetHeight) }
-    measure(); const t = setTimeout(measure, 350); addEventListener('resize', measure); return () => { clearTimeout(t); removeEventListener('resize', measure) } }, [tour])
-  useEffect(() => { if (tour === undefined) return; if (tour === 0) was.current = document.activeElement as HTMLElement; card.current?.querySelector<HTMLElement>('.primary')?.focus() }, [tour])
-  if (!stop) return null
-  const W = 330, vw = innerWidth, vh = innerHeight, b = box ?? new DOMRect(vw / 2, vh / 2, 0, 0), big = b.width > vw / 2, m = 14, keep = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
-  // Beside the thing when there is room, otherwise under or over it. A large area gets the card in its middle.
-  const place = big ? { left: b.left + b.width / 2 - W / 2, top: vw > 800 ? b.top + b.height / 2 - tall / 2 : b.top > tall + m * 2 ? b.top - tall - m : keep(b.bottom + m, m, vh - tall - m) } : b.right + W + m * 2 < vw && b.left < vw / 3 ? { left: b.right + m, top: keep(b.top, m, vh - tall - m) } : { left: keep(b.left + b.width / 2 - W / 2, m, vw - W - m), top: b.bottom + tall + m * 2 < vh ? b.bottom + m : Math.max(m, b.top - tall - m) }
-  return <div className="around" onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') end(); if (e.key === 'ArrowRight') move(1); if (e.key === 'ArrowLeft') move(-1)
-    if (e.key === 'Tab') { const f = [...card.current!.querySelectorAll<HTMLElement>('button')], i = f.indexOf(document.activeElement as HTMLElement); e.preventDefault(); f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus() } }}>
-    <i style={{ left: b.left - 6, top: b.top - 6, width: b.width + 12, height: b.height + 12 }} />
-    <div ref={card} role="dialog" aria-modal="true" aria-labelledby="around-t" aria-describedby="around-d" style={{ ...place, width: W }}>
-      <small>{tour! + 1} of {STOPS.length}</small><h3 id="around-t">{tap(stop[1])}</h3><p id="around-d">{tap(stop[2])}</p>
-      <div className="row">{tour! + 1 < STOPS.length && <button className="link" onClick={end}>Skip</button>}<span />{tour! > 0 && <button onClick={() => move(-1)}>Back</button>}<button className="primary" onClick={() => move(1)}>{tour! + 1 < STOPS.length ? 'Next' : 'Got it'}</button></div></div>
-  </div>
+/** The lessons, in the order a renovation is done: what this is, a ceiling, try others, build something, change it, add furniture, move it, the end. */
+const HI = 0, CEIL = 1, MORE = 2, BUILD = 3, TUNE = 4, FURNISH = 5, MOVE = 6, END = 7, STEP: Record<number, number> = { [CEIL]: 3, [BUILD]: 4, [FURNISH]: 5 }, NAME: Record<number, string> = { [CEIL]: 'Add a false ceiling', [BUILD]: 'Build carpentry', [FURNISH]: 'Add furniture' }
+const SEEN = 'pf-try', seen = () => { try { return !!localStorage.getItem(SEEN) } catch { return false } }
+/** Starts the lessons, from the ready screen. */
+export const showAround = () => { const s = useStore.getState(); customise(false); home(); s.set({ view: '3d', toast: '' }); useFlow.setState({ tour: HI }) }
+/** Starts them again. */
+export const Around = () => <button className="link more" onClick={showAround}><I.GraduationCap size={17} />Learn by doing, in 3 minutes</button>
+
+const DETAILS = ['.tabs4 button:nth-child(3)', 'Press Details. That is where you make this home yours.']
+/** What to press next, going by where somebody is. They can wander off: the hint follows, and always leads back. */
+function hint(step: number, at: string, more: boolean, panel: string | null, picked: boolean): string[] {
+  if (picked) return ['.pick .fin', 'Press Done to go on.']
+  if (panel !== 'do') return ['.panel>.back', 'Press Back to go on.']
+  if (at === 'home') return !more ? DETAILS : [`.dos.order .do:nth-child(${STEP[step]})`, `Press ${NAME[step]}.`]
+  if (step === CEIL) { if (at === 'ceil') return ['.roomlinks', 'Pick a room. The living room is a good first one.']; if (at === 'ceil2') return ['.picks', 'Pick a ceiling and look up to see it.'] }
+  else if (step === BUILD) { if (at === 'carp') return ['.picks', 'Pick what to build. A TV wall is a good first one.']; if (at === 'shape') return ['.picks', 'Straight or curved? Pick one.']; if (at === 'place') return ['', 'Click a wall. Your piece fits itself to the space.'] }
+  else { if (at === 'furn') return ['.roomlinks', 'Pick a room.']; if (at === 'furn2') return ['.panel .items-grid', 'Pick one piece to add.'] }
+  return DETAILS
 }
-/** Starts the tour again. */
-export const Around = () => <button className="link more" onClick={showAround}><I.Signpost size={16} />Show me around</button>
+/** Lessons done by doing them, not by reading. One line above the picture says what to do; what to press has a ring round it. */
+export function Guided() {
+  const { at, more, tour, fresh } = useFlow(), s = useStore(), { panel, view, sel, level } = s, items = s.doc!.levels[level].items, tops = JSON.stringify(s.doc!.levels[level].rooms.map(r => r.ceiling ?? 0)), mine = items.some(i => !i.lock)
+  const ready = at === 'home' && !fresh && panel === 'do' && view === '3d' && mine && !sel
+  const had = useRef(new Set<string>()), top = useRef(''), [it, setIt] = useState<{ id: string; was: string } | null>(null), [ring, setRing] = useState<DOMRect | null>(null)
+  const now = it ? items.find(i => i.id === it.id) : undefined, changed = !!now && JSON.stringify(now) !== it!.was
+  const to = (n: number) => { if (n === CEIL) top.current = tops; if (n === BUILD || n === FURNISH) { had.current = new Set(useStore.getState().doc!.levels[useStore.getState().level].items.map(i => i.id)); setIt(null) } useFlow.setState({ tour: n }) }
+  const end = () => { useFlow.setState({ tour: undefined }); setIt(null); try { localStorage.setItem(SEEN, '1') } catch { /* private window */ } }
+  // Starts by itself once, the first time a home is ready.
+  useEffect(() => { if (!ready || tour !== undefined || seen()) return; const t = setInterval(() => { if (!document.querySelector('dialog[open]')) useFlow.setState({ tour: HI }) }, 900); return () => clearInterval(t) }, [ready, tour])
+  useEffect(() => () => useFlow.setState({ tour: undefined }), [])
+  // Something new stands in the home, so that lesson worked.
+  useEffect(() => { if (tour !== BUILD && tour !== FURNISH) return; const n = items.filter(i => !i.lock && !had.current.has(i.id)); if (!n.length) return; const q = n.find(i => i.id === sel?.id) ?? n[n.length - 1]; setIt({ id: q.id, was: JSON.stringify(q) }); useFlow.setState({ tour: tour + 1 }) }, [items, tour])
+  useEffect(() => { if (tour === CEIL && at === 'ceil2' && tops !== top.current) useFlow.setState({ tour: MORE }) }, [tops, tour, at])
+  // Taken away again, by Undo or Delete: back one step.
+  useEffect(() => { if ((tour === TUNE || tour === MOVE) && it && !now) to(tour - 1) }, [now, tour])
+  const next = () => { if (tour === MORE) { home(); customise(true); s.set({ view: '3d' }); to(BUILD) } else if (tour === TUNE) { home(); customise(true); to(FURNISH) } else if (tour === MOVE) { s.set({ sel: null }); useFlow.setState({ tour: END }) } }
+  const [find, say] = tour === CEIL || tour === BUILD || tour === FURNISH ? hint(tour, at, more, panel, !!sel && view !== 'walk' && at !== 'place' && at !== 'furn' && at !== 'ceil') : tour === MORE ? ['', 'That is your new ceiling. Try another one, or press Next.'] : tour === TUNE ? ['', changed ? 'Nice. Change as much as you like, then press Next.' : sel ? 'You built this. Now change its size, doors or colour.' : 'Click it to change it again, or press Next.'] : tour === MOVE ? ['', changed ? 'That is how you move anything. Press Next.' : 'Now drag it to where you want it.'] : ['', '']
+  useEffect(() => { setRing(null); if (!find) return; let was = '', shown = false
+    const look = () => {
+      const e = document.querySelector<HTMLElement>(find), box = e?.closest<HTMLElement>('.panel'), ok = !!e?.getBoundingClientRect().width && !document.querySelector('dialog[open]')
+      // One button is brought to the middle. A whole list starts at its top, so nothing in it hides under the tabs.
+      if (ok && !shown) { shown = true; if (box) e!.offsetHeight < box.clientHeight * .6 ? e!.scrollIntoView({ block: 'center' }) : box.scrollTop = 0 }
+      let b = ok ? e!.getBoundingClientRect() : null; if (b && box) { const p = box.getBoundingClientRect(), y = Math.max(b.top, p.top + 4), z = Math.min(b.bottom, p.bottom - 4); b = z - y > 12 ? new DOMRect(b.x, y, b.width, z - y) : null }
+      const k = b ? [b.x, b.y, b.width, b.height].map(Math.round).join() : ''; if (k !== was) { was = k; setRing(b) } }
+    look(); const t = setInterval(look, 120); return () => clearInterval(t) }, [find, at, tour])
+  if (tour === undefined) return null
+  if (tour === HI) return <Modal title="This is only the start" close={end}><p>The layout and theme fill your home so you don’t begin with empty rooms. The best part is making it yours. Try three things:</p>
+    <ul className="lessons"><li><I.Lamp size={24} /><span><b>Choose a false ceiling</b><small>Flat, or with soft hidden lights</small></span></li><li><I.Hammer size={24} /><span><b>Design your own built-in</b><small>A TV wall, wardrobe or cabinet, to your size</small></span></li><li><I.Sofa size={24} /><span><b>Place your own furniture</b><small>Add a piece, then drag it where you like</small></span></li></ul>
+    <p className="note">About 3 minutes, in your own home. Undo takes anything back.</p><div className="row end"><button onClick={end}>Skip</button><button className="primary" onClick={() => to(CEIL)}>Let’s try it</button></div></Modal>
+  if (tour === END) return <Modal title="You can design your home now" close={end}>
+    <ul className="lessons"><li><I.MousePointerClick size={24} /><span><b>{tap('Click anything to change it')}</b><small>Walls, doors, floors and every piece</small></span></li><li><I.Undo2 size={24} /><span><b>You cannot break anything</b><small>Undo takes back your last change, and it saves by itself</small></span></li><li><I.Footprints size={24} /><span><b>See it from inside</b><small>Walk inside puts you in the rooms</small></span></li></ul>
+    <div className="row end"><button onClick={() => { end(); s.set({ view: 'walk', sel: null }) }}>Walk inside</button><button className="primary" onClick={() => { end(); home(); customise(true) }}>Keep designing</button></div></Modal>
+  const part = tour <= MORE ? 1 : tour <= TUNE ? 2 : 3
+  return <><div className="coach" role="status"><small>{part} of 3<b>{['', 'False ceiling', 'Design a built-in', 'Place furniture'][part]}</b></small><p>{tap(say)}</p>{tour === MORE || tour === TUNE || tour === MOVE ? <button className={changed || tour === MORE ? 'primary' : ''} onClick={next}>Next</button> : null}<button className="icon" aria-label="Stop the lesson" title="Stop the lesson" onClick={end}><I.X size={17} /></button></div>
+    {ring && <i className="ring" aria-hidden="true" style={{ left: ring.left - 4, top: ring.top - 4, width: ring.width + 8, height: ring.height + 8 }} />}</>
+}

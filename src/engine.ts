@@ -541,7 +541,7 @@ export class Engine {
   }
   /** Hides outside walls that stand between the camera and the rooms. */
   cut() {
-    if (this.cutHold) return; let ch = this.stale; this.stale = false; const v = new THREE.Vector3(), f = this.only
+    if (this.cutHold) return; let ch = this.stale; this.stale = false; const v = new THREE.Vector3(), f = this.only, near = !!f && this.cutaway && this.camera.position.y - this.y0 < 3.6; if (near !== this.near) { this.near = near; ch = true }
     for (const w of this.walls) {
       if (f) {
         const id = f.room!.id, A = w.sides[0] === id, B = w.sides[1] === id, no = w.level !== this.level || !A && !B || this.bare || this.cutaway && (A !== B && v.copy(this.camera.position).sub(w.mid).setY(0).normalize().dot(w.n) * (A ? -1 : 1) > .12 || this.covers(w, f.poly))
@@ -551,14 +551,16 @@ export class Engine {
       if (w.g.visible === hide) { w.g.visible = !hide; ch = true; w.g.userData.hid = hide } ch = this.lower(w, hide) || ch
     }
     if (ch) {
-      for (const e of this.items.values()) if (DEF[e.it.kind].mount || /curtain|blind/.test(e.it.kind)) {
+      for (const e of this.items.values()) if (DEF[e.it.kind].mount || /curtain|blind/.test(e.it.kind) || this.tall(e.it)) {
         let n: WallGroup | undefined, bd = 45; const r = e.it.rot * Math.PI / 180, fx = -Math.sin(r), fy = Math.cos(r); // Only a wall behind it counts, not one round the corner.
         for (const w of this.walls) if (w.level === e.level && Math.abs((w.b.x - w.a.x) * fx + (w.b.y - w.a.y) * fy) < .5 * (Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1)) { const d = project(e.it, w.a, w.b).d; if (d < bd) { bd = d; n = w } }
-        e.g.visible = this.has(e) && (!n || n.g.visible || !!n.s?.visible && e.it.elev + e.it.h <= LOW)
+        e.g.visible = this.has(e) && (!n || this.tall(e.it) && !near || n.g.visible || !!n.s?.visible && e.it.elev + e.it.h <= LOW)
       }
       this.shadow()
     }
   }
+  /** Looking in from eye height, a wardrobe against a hidden wall would be all there is to see, so it goes with its wall. From above it stays. */
+  near = false; tall(it: Item) { return it.h > 140 && it.elev < 60 && it.id !== this.sel }
   /** Puts the cut-down wall in place of a tall one, or takes it away again. */
   lower(w: WallGroup, on: boolean) { on &&= !this.whole; if (on && !w.s) { w.s = w.low(); return true } if (!w.s || w.s.visible === on) return false; w.s.visible = on; return true }
   /** Set for cutaway pictures, which leave the near walls out altogether. */
@@ -665,7 +667,7 @@ export class Engine {
     out.environment = this.env ?? this.scene.environment; out.environmentIntensity = this.mode === 'walk' ? lerp(1.25, .07, this.night()) : this.scene.environmentIntensity; out.background = this.scene.background; out.backgroundIntensity = this.scene.backgroundIntensity
     this.scene.updateMatrixWorld(true)
     const visit = (o: THREE.Object3D) => {
-      if (!o.visible || o.userData.wash || o === this.outline || o === this.rulers) return
+      if (!o.visible || o.userData.wash || (o as THREE.Mesh).material === wash() || o === this.outline || o === this.rulers) return
       if ((o as THREE.Mesh).isMesh && o !== this.ground) {
         const m = o as THREE.Mesh, src = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry, n = src.attributes.position.count, mats = Array.isArray(m.material) ? m.material : null
         for (const g of mats ? src.groups : [{ start: 0, count: n, materialIndex: 0 }]) {
@@ -818,9 +820,13 @@ export class Engine {
   }
   /** Stands in a clear corner of a room, looking across it and up at the ceiling. */
   lookUp(id: string) {
-    const f = this.graph.faces.find(f => f.room?.id === id); if (!f) return; const M = mainArea(clearSides(this.graph, f).poly) ?? f.poly, things = this.solid(), c = { x: M.reduce((s, p) => s + p.x, 0) / M.length, y: M.reduce((s, p) => s + p.y, 0) / M.length }; let best = f.label, s = -1
-    for (const q of M) for (const k of [.2, .3, .42, .55]) { const p = { x: q.x + (c.x - q.x) * k, y: q.y + (c.y - q.y) * k }, d = dist(p, c); if (d <= s || !inside(p, f.poly) || things(p, 12) || this.solids.some(e => project(p, e.a, e.b).d < e.wall.t / 2 + 25)) continue; s = d; best = p }
-    this.jump(best, s < 20 ? undefined : Math.atan2(-(c.x - best.x), -(c.y - best.y))); this.pitch = .2; this.wake(4)
+    const f = this.graph.faces.find(f => f.room?.id === id); if (!f) return; const M = mainArea(clearSides(this.graph, f).poly) ?? f.poly, things = this.solid(), mid = (q: Pt[]) => ({ x: q.reduce((s, p) => s + p.x, 0) / q.length, y: q.reduce((s, p) => s + p.y, 0) / q.length }), c = mid(M)
+    // A light along one wall, or a box for a pipe, is what there is to see, so it is looked at from across the room.
+    const z = lowered(this.graph, f, this.doc!.levels[this.level].height), kind = f.room!.ceiling?.kind, t = z && kind === 'side' && z.lights[0] ? mid([z.lights[0].a, z.lights[0].b]) : z && kind === 'box' && z.areas[0] ? mid(z.areas[0].out) : c; let best = f.label, s = -1
+    // Nothing may stand between, and there has to be air to both sides of the way one looks.
+    const clear = (p: Pt) => { const l = dist(p, t) || 1, n = { x: -(t.y - p.y) / l, y: (t.x - p.x) / l }; let ok = 0; for (const w of [-70, 0, 70]) { let free = true; for (let r = 20; r < l - 45 && free; r += 20) { const q = { x: p.x + (t.x - p.x) * r / l + n.x * w * Math.min(1, r / 90), y: p.y + (t.y - p.y) * r / l + n.y * w * Math.min(1, r / 90) }; free = inside(q, f.poly) && !this.solids.some(e => project(q, e.a, e.b).d < e.wall.t / 2 + 4) && !this.doc!.levels[this.level].items.some(i => i.h > 170 && Math.hypot(i.x - q.x, i.y - q.y) < Math.min(i.w, i.d) / 2 + 12) } if (free) ok++ } return ok }
+    for (const q of M) for (const k of [.2, .3, .42, .55, .7]) { const p = { x: q.x + (c.x - q.x) * k, y: q.y + (c.y - q.y) * k }, d = Math.min(dist(p, t), 380) * (.25 + clear(p) * .25); if (d <= s || !inside(p, f.poly) || things(p, 12) || this.solids.some(e => project(p, e.a, e.b).d < e.wall.t / 2 + 25)) continue; s = d; best = p }
+    this.jump(best, s < 20 ? undefined : Math.atan2(-(t.x - best.x), -(t.y - best.y))); this.pitch = .42; this.wake(4)
   }
   centre(id: string) { const s = this.openSpot(id); if (s) this.stand(s.x, s.y, s.yaw) }
   stand(x: number, y: number, yaw: number) { this.path = []; this.pos.set(x / 100, this.y0 + 1.5, y / 100); this.pitch = 0; this.yaw = yaw; this.camera.aspect = 1.5; this.camera.fov = 75; this.camera.updateProjectionMatrix(); this.step(0); this.camera.position.set(x / 100, this.y0 + 1.5, y / 100); this.camera.updateMatrixWorld(); this.wake(4) }

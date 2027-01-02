@@ -39,3 +39,6 @@ dialog .row.photo{bottom:-16px;margin:0 -16px;padding:10px 16px calc(12px + env(
 @media(min-width:801px) and (max-height:480px){
 .editor{height:100dvh;grid-template:48px minmax(0,1fr)/300px minmax(0,1fr);grid-template-areas:'bar bar' 'panel stage'}.editor.nopanel{grid-template:48px minmax(0,1fr)/minmax(0,1fr);grid-template-areas:'bar' 'stage'}.panel{padding:14px 16px}.pick>.inspect{padding:14px 16px}.pick>.fin{margin:8px 16px}.stagehead{padding:5px 10px;gap:6px}.stagehead [data-wide]{display:none}.minimap{width:130px;height:100px;left:8px;bottom:8px}.editor .toast{left:calc(300px + (100vw - 300px)/2)}.panel h2,.inspect h2{font-size:21px}
 }
+@media(max-width:800px){.coach{gap:10px;padding:7px 4px 7px 12px}.coach small{display:none}.coach p{font-size:15.5px}}
+@media(max-width:800px){.editor:has(.coach)~.toast{top:auto;bottom:calc(44dvh + 52px)}}
+@media(max-width:800px){.picks.tops{grid-template-columns:repeat(3,1fr);gap:8px}.picks.tops b{font-size:13.5px;padding:0 4px;line-height:1.2}.picks.tops small{font-size:12px;padding:0 4px}.picks.tops svg.pic{padding:6px 6px 0}}

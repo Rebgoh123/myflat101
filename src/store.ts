@@ -118,8 +118,10 @@ export const useStore = create<S>((set, get) => ({
     const { doc, level, edit, say } = get(); if (!doc) return false; const L = doc.levels[level], it: Item = { id: uid(), kind: 'boxup', d: 40, h: L.height, elev: 0, ...(like ?? { front: 'doors' }), ...onWall(L, analyse(L), run, x, like?.w ?? 200, like?.d ?? 40) }, w = it.w
     if (like && w < 40) { say('That bit of wall is too narrow. Click a longer one.'); return false }
     // Loose furniture standing where the carpentry goes makes way for it.
-    const gone = like ? L.items.filter(i => !i.lock && (!['boxup', 'made', 'builtin'].includes(i.kind) || Math.abs((((i.rot - it.rot) % 360) + 540) % 360 - 180) < 5) && !DEF[i.kind].flat && DEF[i.kind].lamp !== 1 && i.elev < it.h && i.kind !== 'curtain' && i.kind !== 'blind' && overlap(i, it, -2)) : []
-    edit(l => { l.items = l.items.filter(i => !gone.some(g => g.id === i.id)); l.items.push(it) }); set({ sel: { type: 'item', id: it.id }, tool: 'select', preview: null }); say(gone.length ? `Built. Taken away to make room: ${[...new Set(gone.map(g => nameOf(g).toLowerCase()))].join(', ')}.` : 'Built on this wall. Shape it on the left.', true); return true
+    const gone = like ? L.items.filter(i => !i.lock && (!['boxup', 'made', 'builtin'].includes(i.kind) || Math.abs((((i.rot - it.rot) % 360) + 540) % 360 - 180) < 5) && !DEF[i.kind].flat && DEF[i.kind].lamp !== 1 && i.elev < it.elev + it.h && i.elev + i.h > it.elev && i.kind !== 'curtain' && i.kind !== 'blind' && overlap(i, it, -2)) : []
+    // One wrong press should never take a kitchen or a toilet away.
+    const fix = gone.find(i => FIXTURES.has(i.kind)); if (fix) { say(`Your ${nameOf(fix).toLowerCase()} is here. Click another wall, or take that away first.`); return false }
+    edit(l => { l.items = l.items.filter(i => !gone.some(g => g.id === i.id)); l.items.push(it) }); set({ sel: { type: 'item', id: it.id }, tool: 'select', preview: null }); say(like && shades(L, it) ? 'Built, but it covers a window. Undo and pick another wall, or drag it along.' : gone.length ? `Built. Taken away to make room: ${[...new Set(gone.map(g => nameOf(g).toLowerCase()))].join(', ')}.` : 'Built on this wall. Now make it yours.', true); return true
   },
   remove: () => {
     const { sel } = get(); if (!sel) return; if (sel.type === 'room') return
@@ -145,6 +147,9 @@ export const useStore = create<S>((set, get) => ({
     const m = faces.flatMap(f => notes[f.room!.id].map(k => `${k} (${f.room!.name})`)); get().say(m.length ? `Furnished. Did not fit: ${m.join(', ')}.` : faces.length > 1 ? 'Rooms furnished.' : 'Room furnished.')
   },
 }))
+/** Whether a piece stands in front of a window. */
+const shades = (L: Level, it: Item) => L.openings.some(o => { const w = o.kind === 'window' && L.walls.find(w => w.id === o.wall); if (!w || it.elev + it.h <= o.sill + 10 || it.elev >= o.sill + o.h) return false; const l = dist(w.a, w.b) || 1, r = it.rot * Math.PI / 180, x = w.a.x + (w.b.x - w.a.x) * o.at / l - it.x, y = w.a.y + (w.b.y - w.a.y) * o.at / l - it.y; return Math.abs(x * Math.cos(r) + y * Math.sin(r)) < (it.w + o.w) / 2 - 10 && Math.abs(y * Math.cos(r) - x * Math.sin(r)) < it.d / 2 + w.t + 10 })
+const FIXTURES = new Set(['fridge', 'sink', 'hob', 'toilet', 'vanity', 'vanityS', 'shower', 'bath', 'bathS', 'washer'])
 const OUTSIDE = 'That is an outside wall of the building, so it stays. Walls between your rooms can be changed.'
 export const newDoc = (name: string): Doc => ({ v: 1, id: uid(), name, updated: Date.now(), style: STYLES[0], myStyles: [], levels: [emptyLevel('Level 1')] })
 
