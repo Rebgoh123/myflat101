@@ -22,11 +22,11 @@ export const UploadPic = () => <span className="waypic" aria-hidden>
 </span>
 /** Which way the picture faces at first: the sofa and the window. */
 const LOOK = .8
-/** A finished room that turns slowly until somebody takes hold of it. A still picture stands in until it is ready, and stays where the browser cannot draw it. */
+/** A finished room to look around in by dragging. It stays still until somebody does. A still picture stands in until it is ready, and stays where the browser cannot draw it. */
 export function Room() {
   const at = useRef<HTMLCanvasElement>(null), [on, setOn] = useState(false)
   useEffect(() => { let off = () => {}, dead = false; const c = at.current!, i = new Image(); i.src = assetUrl(room)
-    Promise.all([import('./blender'), i.decode()]).then(([m]) => { if (dead) return; off = m.lookAround(c, i, m.FRAG, { x: LOOK, f: 1, spin: !matchMedia('(prefers-reduced-motion: reduce)').matches, draw: () => {} }); c.onwheel = null /* the wheel scrolls the page here */; setOn(true) }).catch(e => console.warn('The sample room stays a still picture', e)); return () => { dead = true; off() } }, [])
+    Promise.all([import('./blender'), i.decode()]).then(([m]) => { if (dead) return; off = m.lookAround(c, i, m.FRAG, { x: LOOK, draw: () => {} }); c.onwheel = null /* the wheel scrolls the page here */; setOn(true) }).catch(e => console.warn('The sample room stays a still picture', e)); return () => { dead = true; off() } }, [])
   return <div className={'room360' + (on ? ' on' : '')}><img src={assetUrl(still)} alt="A finished living room with a tan leather sofa, a round table and a window onto trees" /><canvas ref={at} tabIndex={on ? 0 : -1} aria-label="Finished living room in 360 degrees. Drag or use the arrow keys to look around." />{on && <span aria-hidden>Drag to look around</span>}<button onClick={() => useAsk.setState({ open: 'see', back: false })}><I.Footprints size={17} />Walk through this home</button></div>
 }
 export const ThemePics = () => <span className="waypic four" aria-hidden>{[minimal, japandi, mid, hotel].map(u => <img key={u} src={assetUrl(u)} alt="" loading="lazy" />)}</span>
