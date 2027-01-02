@@ -6,10 +6,7 @@ import * as I from 'lucide-react'
 import offer from './offer.json'
 import { packDoc } from './pieces'
 import { useStore } from './store'
-import examples from './examples.json'
-import type { Route } from './tour'
 
-const PICS = import.meta.glob('./assets/tours/*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>
 const close = () => { draft = { name: '', email: '', note: '' }; useAsk.setState({ open: '', back: false }) }
 /** What was typed so far, kept while someone goes off to walk through the example. */
 let draft = { name: '', email: '', note: '' }
@@ -25,8 +22,8 @@ function Example({ walk }: { walk: () => void }) {
 }
 /** One finished home to walk through. Its pictures are fetched only when it is looked at. */
 export function See() {
-  const at = useRef<HTMLDivElement>(null), x = examples[0] as { id: string; name: string; route: Route }
-  useEffect(() => { let off = () => {}, dead = false; import('./tour').then(m => { if (dead) return; const { route } = x; off = m.showTour(at.current!, m.shown({ route, pics: Object.fromEntries(route.spots.map(s => [s.id, true])) } as never, x.name, id => assetUrl(PICS[`./assets/tours/${x.id}_${route.spots.findIndex(s => s.id === id) + 1}.webp`]))) }); return () => { dead = true; off() } }, [x])
+  const at = useRef<HTMLDivElement>(null)
+  useEffect(() => { let off = () => {}, dead = false; import('./finished').then(m => { if (!dead) off = m.finished(at.current!) }); return () => { dead = true; off() } }, [])
   return <Modal title="Walk through a finished home" close={() => useAsk.getState().back ? useAsk.setState({ open: 'ask', about: 'tour', back: false }) : close()} wide><div className="shot"><div ref={at} className="look" /></div><div className="row end ask-end"><small>A typical 4-room HDB flat in a modern wabi-sabi style. Tap an arrow on the floor to step into the next room.</small>{OFFER && <button className="primary" onClick={() => useAsk.setState({ open: 'ask', about: 'tour' })}>Get one of my home</button>}</div></Modal>
 }
 /** What is on screen already, when that is the home in 3D. Nothing is loaded or walked through for it, so the form opens at once. */

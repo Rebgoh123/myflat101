@@ -325,9 +325,22 @@ export class Engine {
     const box = f ? extent(f.poly) : null; room.on.value = 0; room.eye.value.copy(c.position); if (box) { const H = this.doc.levels[this.level].height / 100; room.lo.value.set(box.x0 / 100, this.y0, box.y0 / 100); room.hi.value.set(box.x1 / 100, this.y0 + H, box.y1 / 100) }
     // Twice, so light that has already bounced once bounces again.
     for (let i = 0; i < 2; i++) { room.on.value = i && box ? 1 : 0; c.update(this.renderer, this.scene); const o = p.fromCubemap(t.texture); const last = this.cube!.out; this.cube!.out = o; this.drops(last); this.scene.environment = o.texture; this.scene.environmentIntensity = lerp(.82, .9, n) }
-    room.on.value = box ? 1 : 0; const was = this.film.film.value; this.film.film.value = real; if (real) { const d = develops(this.renderer, t, 1 - n); this.film.bal.value.copy(d.bal); this.goal = d.ev; if (!was) this.gain = d.ev
-      const mark = same.slice(0, same.indexOf('|', this.content().length)); for (const [k, g] of this.glints) if (!k.startsWith(mark) || this.glints.size > 11) { this.glints.delete(k); this.drops(g.out) } this.glints.set(same, { out: this.cube!.out!, lo: room.lo.value.clone(), hi: room.hi.value.clone(), eye: room.eye.value.clone(), bal: d.bal.clone(), ev: d.ev }) } else { if (was) this.gain = 1; this.goal = clamp(Math.pow(lerp(sunny ? .64 : .52, .3, n) / meter(this.renderer, t), .6), lerp(.85, .35, n), 2.8) } this.expose(); this.wake(4)
+    room.on.value = box ? 1 : 0; const was = this.film.film.value; this.film.film.value = real; if (real) { const d = develops(this.renderer, t, 1 - n); this.steady(f, d, 1 - n); d.bal = this.eye!.bal; d.ev = this.eye!.ev; this.film.bal.value.copy(d.bal); this.goal = d.ev; if (!was) this.gain = d.ev
+      const mark = same.slice(0, same.indexOf('|', this.content().length)); for (const [k, g] of this.glints) if (!k.startsWith(mark) || this.glints.size > 11) { this.glints.delete(k); this.drops(g.out) } this.glints.set(same, { out: this.cube!.out!, lo: room.lo.value.clone(), hi: room.hi.value.clone(), eye: room.eye.value.clone(), bal: d.bal.clone(), ev: d.ev }) } else { if (was) this.gain = 1; if (this.plain?.key !== this.here()) this.plain = { key: this.here(), ev: clamp(Math.pow(lerp(sunny ? .64 : .52, .3, n) / meter(this.renderer, t), .6), lerp(.85, .35, n), 2.8) }; this.goal = this.plain.ev } this.expose(); this.wake(4)
     hide.forEach((o, i) => { o.visible = vis[i] })
+  }
+  /** One setting of the eye for the whole home, taken in its best room, so the light stays as it is from room to room until somebody changes it. */
+  eye?: { key: string; ev: number; bal: THREE.Vector3 }; /** The same for the quick light. */ plain?: { key: string; ev: number }; private steady(f: Graph['faces'][number] | undefined, d: { ev: number; bal: THREE.Vector3 }, day: number) {
+    const key = this.content(); if (this.eye?.key === key) return; const main = this.first(), { t, c } = this.mirror()
+    if (main && main !== f) { const was = room.on.value; room.on.value = 0; c.position.set(main.label.x / 100, this.y0 + 1.35, main.label.y / 100); c.update(this.renderer, this.scene); room.on.value = was; d = develops(this.renderer, t, day) }
+    this.eye = { key, ev: d.ev, bal: d.bal.clone() }
+  }
+  /** While somebody stands still, the reflections of the other rooms are made one by one, so no doorway makes the walk wait. */
+  private polishing = ''; private async polish() {
+    const key = this.content() + baked.vol.value?.uuid, gone = () => this.disposed || this.mode !== 'walk' || !baked.on.value || this.content() + baked.vol.value?.uuid !== key; if (this.polishing === key || gone()) return; this.polishing = key
+    for (const f of this.graph.faces) { if (!f.room) continue; do await new Promise(q => setTimeout(q, 90)); while (!gone() && (this.dirty > 0 || this.still < 12 || this.busy || away())); if (gone()) { this.polishing = ''; return }
+      if (this.glints.has(`${this.content()}|${f.label.x},${f.label.y}|${baked.vol.value!.uuid}`)) continue
+      const at = this.pos.clone(), here = this.inRoom, dirty = this.dirty; this.pos.set(f.label.x / 100, at.y, f.label.y / 100); this.relit = true; this.relight(); this.pos.copy(at); this.inRoom = here; this.relit = true; this.relight(); this.dirty = Math.max(dirty, 1) }
   }
   /** What shines back in each room already visited, so going through a door again costs nothing. */
   glints = new Map<string, { out: THREE.WebGLRenderTarget; lo: THREE.Vector3; hi: THREE.Vector3; eye: THREE.Vector3; bal: THREE.Vector3; ev: number }>()
@@ -588,6 +601,7 @@ export class Engine {
     else if (++this.still > 5 && this.fine < (this.weak ? 10 : 24)) this.refine()
     else if (this.still === 75 && this.mode === 'orbit' && !this.weak) { if (away()) this.still = 60; else void this.ahead() }
     else if (this.still === 32 && this.mode === 'walk' && !this.weak) if (away()) this.still = 31; else { this.real ??= new Still(this); void this.scoutAll(); void this.real.start() }
+    else if (this.still > 40 && this.still % 30 === 0 && this.mode === 'walk' && baked.on.value && !this.real?.busy) void this.polish()
   }
   // ---------- pointer
   /** Set while something is about to be placed, so the fit can be shown under the mouse. */

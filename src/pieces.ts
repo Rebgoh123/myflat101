@@ -52,7 +52,7 @@ const keep = (k: string, v: string) => { try { localStorage.setItem(k, v) } catc
 const had = (k: string) => { try { return localStorage.getItem(k) } catch { return null } }
 export const setupFile = () => new Blob([setup.replace('@@HELPER@@', () => helper.trimEnd()).replace('@@RENDER@@', () => render.trimEnd()).replace('@@SITE@@', () => HOSTED ? location.origin : SITE)], { type: 'text/plain' })
 /** Making tours and 4K pictures on this computer is for whoever makes them: after connecting the photo tool once, or by opening the site with #studio at the end. */
-export const maker = () => { if (location.hash === '#studio') keep('pf-studio', '1'); return !!import.meta.env?.DEV || installed() || !!had('pf-studio') }
+export const maker = () => { if (location.hash === '#studio') keep('pf-studio', '1'); return !!had('pf-studio') }
 export const installed = () => !!had(KNOWN) || !!document.getElementById('has-3d')
 
 type Maker = { open: boolean; link: 'checking' | 'off' | /** It is there, but this file has not been allowed to use it yet. */ 'ask' | 'on'; /** Blender is there, for 4K pictures, tours and cutaways. */ pro: boolean; made?: Piece; error?: string; set(p: Partial<Maker>): void }
